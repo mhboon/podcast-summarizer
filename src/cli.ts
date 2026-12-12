@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { UserError } from './errors';
-import { anthropicLlm } from './llm';
+import { defaultLlm } from './llm';
 import { runPipeline } from './pipeline';
 import { FasterWhisperEngine } from './transcribe/faster-whisper';
 
@@ -46,7 +46,7 @@ async function main() {
     },
     {
       engine: new FasterWhisperEngine(),
-      llm: anthropicLlm(),
+      llm: defaultLlm(),
       outDir: values.out ?? `runs/${new Date().toISOString().slice(0, 10)}`,
       cacheDir: values.cache ?? 'cache',
       onProgress: (s, d) => console.error(`[${Math.round((Date.now() - t) / 1000)}s] ${s}${d ? ` ${d}` : ''}`),
