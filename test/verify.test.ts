@@ -12,7 +12,7 @@ const segs: Segment[] = [
 ];
 
 test('checkTimestamps flags out-of-range and out-of-order Q&A stamps', () => {
-  const md = '## Key points\n- a [00:10:00]\n- b [03:00:00]\n## Questions and answers with X\n- Q [01:02:00]\n- A [00:50:00]';
+  const md = '## Key points\n- a [00:10:00]\n- b [03:00:00]\n## Questions and answers with X\n- Q [01:02:00]\n- A [00:50:00]\n- Q3 [01:10:00] answer cites [01:30:00]\n- Q4 [01:12:00]';
   const f = checkTimestamps(md, 6940);
   assert.deepEqual(f.map((x) => [x.kind, x.at]), [['timestamp', '03:00:00'], ['order', '00:50:00']]);
 });

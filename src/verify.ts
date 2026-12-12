@@ -29,8 +29,11 @@ export function checkTimestamps(markdown: string, durationSec: number, orderedHe
   for (const sec of sections) {
     const title = sec.split('\n', 1)[0];
     if (!orderedHeading.test(title)) continue;
+    // Order is judged by the first timestamp of each line (the question); an answer may cite later moments.
     let prev = -1;
-    for (const m of sec.matchAll(STAMP_RE)) {
+    for (const ln of sec.split('\n')) {
+      const m = /\[(\d{1,2}:\d{2}:\d{2})\]/.exec(ln);
+      if (!m) continue;
       const t = parseStamp(m[1]);
       if (t < prev) out.push({ kind: 'order', at: m[1], text: `In "${title.replace(/^#+\s*/, '')}", ${m[1]} comes after a later timestamp.` });
       prev = Math.max(prev, t);
