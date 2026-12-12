@@ -13,6 +13,8 @@ export interface EpisodeInfo {
 export interface SummaryOptions {
   /** Free-text focus from the user; overrides the default shape. */
   prompt?: string;
+  /** Add a "Key questions and answers" section: the main questions asked in the episode and the answers given. */
+  qa?: boolean;
   /** Name of a guest: adds a "Questions and answers with <guest>" section when no prompt is given. */
   qaGuest?: string;
   /** Characters of transcript per map window. */
@@ -65,8 +67,9 @@ export function shapeFor(opts: SummaryOptions): string {
   if (opts.prompt?.trim()) {
     return `The user's request (follow it, it overrides the default shape):\n${opts.prompt.trim()}`;
   }
+  const qaAll = opts.qa && !opts.qaGuest ? ` Then add a "## Key questions and answers" section: the main questions asked in the episode and the answer given to each, in order, with timestamps.` : '';
   const qa = opts.qaGuest ? ` Then add a "## Questions and answers with ${opts.qaGuest}" section: each question put to them and their answer, in order, with timestamps.` : '';
-  return `${DEFAULT_SHAPE}${qa}`;
+  return `${DEFAULT_SHAPE}${qa}${qaAll}`;
 }
 
 function header(info: EpisodeInfo): string {

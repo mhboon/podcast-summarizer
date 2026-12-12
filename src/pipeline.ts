@@ -21,6 +21,7 @@ export interface PipelineInput {
   episode?: string;
   prompt?: string;
   language?: string;
+  qa?: boolean;
   qaGuest?: string;
   /** Names for the engine's initial prompt (file with plain text). */
   initialPromptFile?: string;
@@ -104,7 +105,7 @@ export async function runPipeline(input: PipelineInput, deps: PipelineDeps) {
   const duration = ep.durationSec ?? probed ?? transcript.duration;
   progress('summarizing');
   const { markdown, notes } = await time('summarize_s', () =>
-    summarize(segments, { ...ep, durationSec: duration }, llm, { prompt: input.prompt, qaGuest: input.qaGuest, onProgress: (m) => progress('summarizing', m) }),
+    summarize(segments, { ...ep, durationSec: duration }, llm, { prompt: input.prompt, qa: input.qa, qaGuest: input.qaGuest, onProgress: (m) => progress('summarizing', m) }),
   );
   await writeFile(join(outDir, 'notes.md'), notes.map((n, i) => `## Section ${i + 1}\n\n${n}`).join('\n\n'));
 

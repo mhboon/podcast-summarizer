@@ -11,6 +11,7 @@ const USAGE = `Usage: npm run summarize -- <mp3-or-rss-url> [options]
   --language <code>                     e.g. nl (default: auto-detect)
   --glossary <file.json>                names: corrections + initial prompt (see trial/)
   --initial-prompt-file <file>          names given to the transcription engine
+  --qa                                  add a section with the key questions asked and their answers
   --qa-guest <name>                     add a Q&A section with this guest
   --out <dir>                           output directory (default runs/<date>)
   --cache <dir>                         cache directory (default cache)`;
@@ -26,6 +27,7 @@ async function main() {
       glossary: { type: 'string' },
       'initial-prompt-file': { type: 'string' },
       'qa-guest': { type: 'string' },
+      qa: { type: 'boolean' },
       out: { type: 'string' },
       cache: { type: 'string' },
     },
@@ -40,6 +42,7 @@ async function main() {
       episode: values.episode,
       prompt,
       language: values.language,
+      qa: values.qa,
       qaGuest: values['qa-guest'],
       initialPromptFile: values['initial-prompt-file'],
       glossary,
