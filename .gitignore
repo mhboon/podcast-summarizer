@@ -1,0 +1,10 @@
+node_modules/
+.env
+.env.*
+runs/*
+!runs/.gitkeep
+cache/
+worker/.venv/
+__pycache__/
+cdk.out/
+*.mp3
