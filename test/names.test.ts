@@ -39,3 +39,9 @@ test('prompt echoes are dropped, real short mentions are kept', () => {
   assert.equal(segments.length, 2);
   assert.equal(log[0].at, '00:02:48');
 });
+
+test('echo detection tolerates a one-letter misspelling of a prompt word', () => {
+  const prompt = 'Jiry, Paul, Gaston, Bjorn, Fortuna Sittard';
+  const { segments } = dropPromptEchoes([seg('Fortuna Sittard, Sittard, Jury, Paul, Gaston, Bjorn.')], prompt);
+  assert.equal(segments.length, 0);
+});

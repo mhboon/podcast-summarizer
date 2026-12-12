@@ -51,6 +51,66 @@ def boundaries(duration: float, sil) -> list:
     return cuts
 
 
+def words(text: str) -> list:
+    import unicodedata
+
+    t = unicodedata.normalize("NFD", text.lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def close(a: str, b: str) -> bool:
+    """Equal, or one edit apart for words of 4+ letters (Whisper writes "Jury" for "Jiry")."""
+    if a == b:
+        return True
+    if min(len(a), len(b)) < 4 or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        return sum(x != y for x, y in zip(a, b)) <= 1
+    short, long_ = (a, b) if len(a) < len(b) else (b, a)
+    return any(long_[:i] + long_[i + 1 :] == short for i in range(len(long_)))
+
+
+def is_echo(text: str, vocab: set) -> bool:
+    """Whisper sometimes repeats its initial prompt over silence/music (and then skips real speech)."""
+    w = words(text)
+    return len(w) >= 3 and sum(1 for x in w if any(close(x, v) for v in vocab)) / len(w) >= 0.9
+
+
+def repair_echoes(model, audio: str, segments: list, prompt: str, language, work: str) -> tuple:
+    """Re-transcribes the time span of every echo segment WITHOUT the prompt. Returns (segments, repaired_count)."""
+    vocab = set(words(prompt or ""))
+    if not vocab:
+        return segments, 0
+    out, n = [], 0
+    for seg in segments:
+        if not is_echo(seg["text"], vocab):
+            out.append(seg)
+            continue
+        a, b = max(0.0, seg["start"] - 1.5), seg["end"] + 1.5
+        wav = os.path.join(work, "repair.wav")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", str(a), "-to", str(b), "-i", audio, "-ac", "1", "-ar", "16000", wav], check=True)
+        segs, _ = model.transcribe(wav, language=language, vad_filter=True, condition_on_previous_text=False)
+        os.remove(wav)
+        n += 1
+        for s in segs:
+            if s.start + a < seg["start"] - 1.5 or s.end + a > seg["end"] + 1.5:
+                continue
+            out.append(
+                {
+                    "start": round(a + s.start, 2),
+                    "end": round(a + s.end, 2),
+                    "text": s.text.strip(),
+                    "avg_logprob": round(s.avg_logprob, 3),
+                    "no_speech_prob": round(s.no_speech_prob, 3),
+                    "compression_ratio": round(s.compression_ratio, 2),
+                    "repaired": True,
+                }
+            )
+    out.sort(key=lambda x: x["start"])
+    return out, n
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("audio")
@@ -61,6 +121,7 @@ def main() -> int:
     p.add_argument("--language", default=None, help="e.g. nl; omit for auto-detect")
     p.add_argument("--initial-prompt-file", default=None, help="text file: names/vocabulary")
     p.add_argument("--threads", type=int, default=0)
+    p.add_argument("--repair-existing", default=None, help="only repair echo segments in this finished transcript JSON (rewrites --out)")
     a = p.parse_args()
 
     from faster_whisper import WhisperModel
@@ -73,6 +134,20 @@ def main() -> int:
     t0 = time.time()
     model = WhisperModel(a.model, device=a.device, compute_type=a.compute_type, cpu_threads=a.threads)
     t_load = time.time() - t0
+
+    if a.repair_existing:
+        with open(a.repair_existing, encoding="utf-8") as f:
+            doc = json.load(f)
+        work = a.out + ".chunks"
+        os.makedirs(work, exist_ok=True)
+        t2 = time.time()
+        doc["segments"], n = repair_echoes(model, a.audio, doc["segments"], prompt, doc.get("language"), work)
+        doc["repaired_echoes"] = n
+        doc.setdefault("timings", {})["repair_s"] = round(time.time() - t2, 1)
+        with open(a.out, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        print(f"repaired {n} echo segments", file=sys.stderr)
+        return 0
 
     duration = probe_duration(a.audio)
     cuts = boundaries(duration, silences(a.audio))
@@ -127,6 +202,7 @@ def main() -> int:
             lang_prob = part["language_probability"]
         segments_out.extend(part["segments"])
         print(f"PROGRESS {end / duration:.4f}", file=sys.stderr, flush=True)
+    segments_out, n_repaired = repair_echoes(model, a.audio, segments_out, prompt, language, work)
     t_done = time.time() - t1
 
     with open(a.out, "w", encoding="utf-8") as f:
@@ -139,6 +215,7 @@ def main() -> int:
                 "compute_type": a.compute_type,
                 "device": a.device,
                 "chunk_boundaries": cuts,
+                "repaired_echoes": n_repaired,
                 "segments": segments_out,
                 "timings": {"model_load_s": round(t_load, 1), "transcribe_s": round(t_done, 1)},
             },

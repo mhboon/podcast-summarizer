@@ -102,7 +102,7 @@ export function dropPromptEchoes(segments: Segment[], promptText: string): { seg
   const kept = segments.filter((s) => {
     const w = tokens(s.text);
     if (w.length < 3 || !vocab.size) return true;
-    const inPrompt = w.filter((x) => vocab.has(x)).length / w.length;
+    const inPrompt = w.filter((x) => [...vocab].some((v) => x === v || (Math.min(x.length, v.length) >= 4 && levenshtein(x, v) <= 1))).length / w.length;
     if (inPrompt < 0.9) return true;
     log.push({ at: stamp(s.start), from: s.text, to: '(removed: echo of the initial prompt)', how: 'alias' });
     return false;
