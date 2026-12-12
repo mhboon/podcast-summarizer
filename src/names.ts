@@ -89,3 +89,23 @@ export function promptFromGlossary(glossary: Glossary, intro: string): string {
   const names = glossary.entries.map((e) => (e.role ? `${e.canonical} (${e.role})` : e.canonical));
   return `${intro} ${names.join(', ')}.`;
 }
+
+const tokens = (s: string) => fold(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/**
+ * Whisper sometimes repeats its initial prompt (the name list) over silence or music. A segment of three or more words
+ * that consists almost only of prompt words is such an echo. Removed in the corrected transcript, never in the raw one.
+ */
+export function dropPromptEchoes(segments: Segment[], promptText: string): { segments: Segment[]; log: Correction[] } {
+  const vocab = new Set(tokens(promptText));
+  const log: Correction[] = [];
+  const kept = segments.filter((s) => {
+    const w = tokens(s.text);
+    if (w.length < 3 || !vocab.size) return true;
+    const inPrompt = w.filter((x) => vocab.has(x)).length / w.length;
+    if (inPrompt < 0.9) return true;
+    log.push({ at: stamp(s.start), from: s.text, to: '(removed: echo of the initial prompt)', how: 'alias' });
+    return false;
+  });
+  return { segments: kept, log };
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { correctNames, levenshtein, type Glossary } from '../src/names';
+import { correctNames, dropPromptEchoes, levenshtein, type Glossary } from '../src/names';
 
 const g: Glossary = {
   entries: [
@@ -31,4 +31,11 @@ test('real words and correct names are left alone; timestamps unchanged', () => 
   assert.equal(segments[0].text, 'Het merkt je aan Merks. Buiten is het koud.');
   assert.equal(log.length, 0);
   assert.equal(segments[0].start, 10);
+});
+
+test('prompt echoes are dropped, real short mentions are kept', () => {
+  const prompt = 'Fortuna Sittard, Sittard, Adrie, Paul, Gaston, Bjorn.';
+  const { segments, log } = dropPromptEchoes([seg('Fortuna Sittard, Sittard, Adrie, Paul, Gaston, Bjorn.', 168), seg('Fortuna Sittard staat zevende.', 170), seg('Fortuna Sittard.', 180)], prompt);
+  assert.equal(segments.length, 2);
+  assert.equal(log[0].at, '00:02:48');
 });
