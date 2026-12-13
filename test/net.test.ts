@@ -84,3 +84,22 @@ test('an http URL falls back to http when the host does not speak https', async 
 test('a guard refusal is final: no http retry for a private address', async () => {
   await assert.rejects(safeGetPreferHttps('http://169.254.169.254/'), /private or reserved address/);
 });
+
+test('a HEAD request reaches the server as HEAD and returns the headers without a body', async () => {
+  let seen = '';
+  const server = createServer((req, res) => {
+    seen = req.method ?? '';
+    res.writeHead(200, { etag: '"abc"', 'content-length': '1234', 'content-type': 'audio/mpeg' }).end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const res = await safeGet(`http://127.0.0.1:${port}/a.mp3`, { allowPrivate: true, method: 'HEAD' });
+    assert.equal(seen, 'HEAD');
+    assert.equal(res.headers.etag, '"abc"');
+    assert.equal(res.headers['content-length'], '1234');
+    res.body.resume();
+  } finally {
+    server.close();
+  }
+});

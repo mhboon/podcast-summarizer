@@ -75,11 +75,13 @@ Claude → MCP tool call
   → Step Functions workflow (only on a cache miss)
       1 Resolve     (Lambda)  RSS/MP3 → audio URL + episode metadata
       2 Fetch       (Lambda)  stream the URL to S3, compute sha256, record ETag/length
-      3 Transcribe  (managed) StartTranscriptionJob; waitForTaskToken, resumed by an EventBridge rule
+      3 Transcribe  (managed) StartTranscriptionJob, then polled once a minute (Wait + GetTranscriptionJob)
       4 Ingest      (Lambda)  Transcribe JSON → Segment[] with speakers; raw + corrected; confidence flags
       5 Finish      (Lambda)  update artifact index and the job
   create_audio → async Lambda: validate items, cut with ffmpeg, Polly for narration, assemble, write to S3
 ```
+
+Steps in the workflow: Resolve, Fetch, Claim (this job does the work, waits for someone else who is doing it, or finds it done), Start/poll Transcribe, Ingest, Finish, and a Fail step that records an actionable message and frees shared work this job held. Transcribe is polled instead of resumed by an EventBridge rule: no rule, no resume function, no stored task tokens, and about 40 state transitions for a long episode (roughly $0.001). The same loop is used to wait for another person's run of the same episode. Audio over 400 MB (about eight hours) is refused; audio is stored as `audio/<sha256>.<ext>` and passed to Transcribe with its `MediaFormat`.
 
 `pipeline.ts` is currently one function that also summarizes and verifies. It is split into these steps as plain functions over small JSON documents (S3 keys, not payloads), so the CLI and the Lambdas share the code. The summarize, verify and ask code (`summarize.ts`, `verify.ts`, `ask.ts`, `llm.ts`) is **not part of the deployed bundle**; it stays in the repo only as local trial tooling until we decide to remove it.
 
@@ -116,14 +118,14 @@ Every job, and every generated audio, carries a `cost` record in its metadata (D
     { "service": "transcribe",     "unit": "audio second",     "quantity": 6940, "unitUsd": 0.0001,    "usd": 0.694 },
     { "service": "polly-neural",   "unit": "character",        "quantity": 1700, "unitUsd": 0.000016,  "usd": 0.027 },
     { "service": "lambda",         "unit": "GB-second",        "quantity": 410,  "unitUsd": 0.0000166667, "usd": 0.007 },
-    { "service": "step-functions", "unit": "state transition", "quantity": 14,   "unitUsd": 0.000025,  "usd": 0.000 }
+    { "service": "lambda-requests", "unit": "request",          "quantity": 9,    "unitUsd": 0.0000002, "usd": 0.000 }
   ],
   "totalUsd": 0.728,
   "savedUsd": 0
 }
 ```
 
-- **Quantities are measured**, not guessed: audio seconds from the Transcribe job, Polly characters counted before the call, Lambda duration × configured memory from each invocation, state transitions from the workflow definition.
+- **Quantities are measured**, not guessed: audio seconds from the Transcribe job, Polly characters counted before the call, Lambda duration × configured memory, summed over the steps of the run, and the number of invocations. State transitions are not metered per run (about $0.001) and are left out.
 - **Prices are a versioned table in code** (`src/costs/prices.ts`) with an effective date, filled from the AWS Price List API by a script, never fetched at runtime. The record stores which table it used, so old runs stay explainable when prices change.
 - **It is an estimate.** AWS bills cannot be attributed to a single run. Small items (S3 requests and storage, DynamoDB, HTTP API requests) are not metered per run and are excluded; the record says so.
 - **A cache hit costs 0** and records `cacheHit: true` and `savedUsd`, the cost the user would have caused without the cache. The user who first caused shared work carries its cost.

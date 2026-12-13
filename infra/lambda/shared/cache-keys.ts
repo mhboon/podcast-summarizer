@@ -59,7 +59,11 @@ export function transcriptS3Key(p: TranscriptKeyParts): string {
   return `${PREFIX.transcript}${k.audio.slice(0, 16)}/${k.engine}-${k.language}-${k.vocab}.json`;
 }
 
-export const audioS3Key = (audioSha256: string): string => `${PREFIX.audio}${checkSha(audioSha256)}`;
+/** The extension is kept: Transcribe and humans both read the format from it. */
+export function audioS3Key(audioSha256: string, ext: string): string {
+  if (!/^[a-z0-9]{2,4}$/.test(ext)) throw new Error('Bad extension');
+  return `${PREFIX.audio}${checkSha(audioSha256)}.${ext}`;
+}
 
 export interface AudioItem {
   type: 'clip' | 'narration';

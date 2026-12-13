@@ -27,6 +27,7 @@
     "@aws-sdk/client-s3": "^3.1189.0",
     "@aws-sdk/client-secrets-manager": "^3.1189.0",
     "@aws-sdk/lib-dynamodb": "^3.1189.0",
+    "@aws-sdk/lib-storage": "^3.1189.0",
     "aws-cdk-lib": "^2.275.0",
     "aws-jwt-verify": "^5.2.1",
     "constructs": "^10.4.2",
