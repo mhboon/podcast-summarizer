@@ -85,15 +85,17 @@ Claude → MCP tool call
 
 ## MCP tools (draft)
 
+Transcript tools take a `transcript_id` (from `get_job` or `list_transcripts`), not a `job_id`: transcripts are shared, so a member can use one that someone else already made. Jobs stay private to the person who started them; asking for another person's job gives the same answer as asking for a missing one. Implemented so far: `get_job`, `list_transcripts`, `get_transcript`, `search_transcript`, `set_speaker_names`.
+
 | Tool | Purpose |
 |---|---|
 | `transcribe_podcast(source_url, episode?, language?, vocabulary?, refresh?)` | Start or attach to a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. |
 | `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, metadata, and the **cost of this run**. |
 | `list_transcripts(query?)` | What already exists in the shared cache, with the total spent on each episode. |
 | `get_usage(since?, until?)` | Costs summed per service and per user over a period. |
-| `get_transcript(job_id, from?, to?, speaker?, corrected?)` | Timestamped, speaker-labelled text in slices, with low-confidence passages flagged. |
-| `search_transcript(job_id, query)` | Plain text search with timestamps. |
-| `set_speaker_names(job_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
+| `get_transcript(transcript_id, from?, to?, speaker?)` | Timestamped, speaker-labelled text in slices, with low-confidence passages flagged. |
+| `search_transcript(transcript_id, query)` | Plain text search with timestamps. |
+| `set_speaker_names(transcript_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
 | `create_audio(job_id, items[], voice?)` | `items` are `{type: "clip", from, to, speaker?}` or `{type: "narration", text}`. Clips are snapped to word boundaries and rejected if they contain another speaker's words when `speaker` is given. Returns `audio_id`. |
 | `get_audio(audio_id)` | Status and a presigned S3 URL (https, 15 minutes). |
 | `export_transcript(job_id, format: txt\|srt, corrected?)` | Writes the full speaker-labelled transcript as a file next to the transcript and returns a presigned S3 URL (https, 15 minutes). |

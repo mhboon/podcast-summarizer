@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { App } from 'aws-cdk-lib';
+import { Match, Template } from 'aws-cdk-lib/assertions';
+import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
+import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
+import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
+
+const env = { account: '111111111111', region: 'eu-west-1' }; // a made-up account, only to let the stacks refer to each other
+
+function synth() {
+  const app = new App();
+  tagApp(app);
+  const auth = new PodcastSummarizerAuthStack(app, stackName('Auth'), { env, mcpDomain: 'podcast.example.org' });
+  const storage = new PodcastSummarizerStorageStack(app, stackName('Storage'), { env });
+  const stack = new PodcastSummarizerMcpStack(app, stackName('Mcp'), { env, auth, storage, hostedZoneId: 'ZTESTZONE', zoneName: 'example.org', mcpDomain: 'podcast.example.org' });
+  return Template.fromStack(stack);
+}
+
+test('the stack name is ours', () => assert.doesNotThrow(() => assertOwnStackName(stackName('Mcp'))));
+
+test('one Lambda with the settings it needs, and no secret in its environment', () => {
+  const t = synth();
+  t.hasResourceProperties('AWS::Lambda::Function', {
+    Runtime: 'nodejs22.x',
+    Timeout: 25,
+    Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
+  });
+  const fn = Object.values(t.findResources('AWS::Lambda::Function')).find((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { Environment: { Variables: Record<string, unknown> } } };
+  const keys = Object.keys(fn.Properties.Environment.Variables).filter((k) => !k.startsWith('AWS_'));
+  assert.ok(!keys.some((k) => /SECRET$|PASSWORD|KEY$/.test(k) && !/ARN$/.test(k)), keys.join());
+});
+
+test('the API answers only on its own domain, is throttled, and has a DNS alias', () => {
+  const t = synth();
+  t.hasResourceProperties('AWS::ApiGatewayV2::Api', { DisableExecuteApiEndpoint: true });
+  t.hasResourceProperties('AWS::ApiGatewayV2::DomainName', { DomainName: 'podcast.example.org' });
+  t.hasResourceProperties('AWS::ApiGatewayV2::Stage', { DefaultRouteSettings: { ThrottlingRateLimit: 20, ThrottlingBurstLimit: 40 } });
+  t.hasResourceProperties('AWS::Route53::RecordSet', { Name: 'podcast.example.org.', Type: 'A' });
+  t.hasResourceProperties('AWS::CertificateManager::Certificate', { DomainName: 'podcast.example.org', ValidationMethod: 'DNS' });
+});
+
+test('the signing secret is generated, not written in the template', () => {
+  synth().hasResourceProperties('AWS::SecretsManager::Secret', { GenerateSecretString: Match.objectLike({ PasswordLength: 64 }) });
+});
+
+test('the Lambda may only read jobs, read and update artifacts, read transcripts, and look up users', () => {
+  const t = synth();
+  const policies = Object.values(t.findResources('AWS::IAM::Policy')) as { Properties: { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }[];
+  const statements = policies.flatMap((p) => p.Properties.PolicyDocument.Statement);
+  const actions = statements.flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]));
+  // nothing can write to or delete from the bucket, delete anything in the tables, or touch Cognito beyond one lookup
+  for (const a of actions) {
+    assert.ok(!/^s3:(Put|Delete)/.test(a), a);
+    assert.ok(!/DeleteItem|BatchWriteItem|PutItem|DeleteTable/.test(a), a);
+    assert.ok(!a.startsWith('cognito-idp:') || a === 'cognito-idp:AdminGetUser', a);
+    assert.notEqual(a, '*');
+  }
+  assert.ok(actions.includes('cognito-idp:AdminGetUser'));
+  assert.ok(actions.includes('dynamodb:UpdateItem'), 'speaker names can be saved');
+  const s3Resources = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))).map((s) => s.Resource));
+  assert.ok(s3Resources.includes('/transcripts/*'), 'bucket reads are limited to the transcripts prefix');
+});
+
+test('no secret value, and no account id other than the made-up test one, is in the template', () => {
+  const json = JSON.stringify(synth().toJSON());
+  assert.ok(!/AKIA[0-9A-Z]{16}/.test(json));
+  const ids = new Set(json.match(/\b\d{12}\b/g) ?? []);
+  assert.ok([...ids].every((id) => id === '111111111111'), [...ids].join());
+});

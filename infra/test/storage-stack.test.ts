@@ -86,6 +86,13 @@ test('jobs can be listed per person, newest first', () => {
   });
 });
 
+test('transcripts can be listed newest first', () => {
+  synth().hasResourceProperties('AWS::DynamoDB::Table', {
+    TableName: 'PodcastSummarizerArtifacts',
+    GlobalSecondaryIndexes: [Match.objectLike({ IndexName: 'byKind', KeySchema: [{ AttributeName: 'kind', KeyType: 'HASH' }, { AttributeName: 'createdAt', KeyType: 'RANGE' }] })],
+  });
+});
+
 test('no account id or ARN with an account id is in the template', () => {
   const json = JSON.stringify(synth().toJSON());
   assert.ok(!/\b\d{12}\b/.test(json));
