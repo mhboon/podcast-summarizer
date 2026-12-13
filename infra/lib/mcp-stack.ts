@@ -55,6 +55,7 @@ export class PodcastSummarizerMcpStack extends Stack {
         ARTIFACTS_TABLE: storage.artifactsTable.tableName,
         DATA_BUCKET: storage.bucket.bucketName,
         STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
+        AUDIO_FUNCTION: pipeline.audioFn.functionName,
         USER_POOL_ID: auth.userPool.userPoolId,
         MCP_CLIENT_ID: auth.mcpClient.userPoolClientId,
         COGNITO_BASE: auth.authBaseUrl,
@@ -72,6 +73,10 @@ export class PodcastSummarizerMcpStack extends Stack {
     storage.artifactsTable.grantReadData(fn);
     storage.artifactsTable.grant(fn, 'dynamodb:UpdateItem');
     storage.bucket.grantRead(fn, `${PREFIX.transcript}*`);
+    // Generated audio: link to a finished file (read), and check that an episode's source audio is still stored (clips need it).
+    storage.bucket.grantRead(fn, `${PREFIX.generated}*`);
+    storage.bucket.grantRead(fn, `${PREFIX.audio}*`);
+    pipeline.audioFn.grantInvoke(fn);
     signingSecret.grantRead(fn);
     // To read the account behind a token (the access token has no e-mail address) and see if it is still enabled.
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [auth.userPool.userPoolArn] }));

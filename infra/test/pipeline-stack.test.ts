@@ -34,7 +34,7 @@ const next = (s: State): string[] => [s.Next, s.Default, ...(s.Choices ?? []).ma
 test('every step Lambda has its own log group that expires', () => {
   const t = synth();
   const groups = Object.values(t.findResources('AWS::Logs::LogGroup'));
-  assert.equal(groups.length, 8, 'seven step functions and the workflow');
+  assert.equal(groups.length, 9, 'seven step functions, the audio function and the workflow');
   for (const g of groups) assert.equal((g.Properties as { RetentionInDays: number }).RetentionInDays, 30);
 });
 
@@ -152,7 +152,7 @@ test('each step function gets only the rights it needs', () => {
 test('the functions: Node 22, memory as metered, the long one for downloading', () => {
   const t = synth();
   const fns = Object.values(t.findResources('AWS::Lambda::Function')).filter((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { MemorySize: number; Timeout: number; Handler: string } }[];
-  assert.equal(fns.length, 7);
+  assert.equal(fns.length, 8, 'seven steps and the audio function');
   const by = Object.fromEntries(fns.map((f) => [f.Properties.Handler.split('.').pop(), f.Properties]));
   assert.deepEqual([by.fetchAudio.MemorySize, by.fetchAudio.Timeout], [1024, 900]);
   assert.equal(by.ingest.MemorySize, 1024);
@@ -165,4 +165,30 @@ test('errors are logged, and no account id or secret other than the made-up test
   const json = JSON.stringify(t.toJSON());
   assert.ok(!/AKIA[0-9A-Z]{16}/.test(json));
   assert.ok([...new Set(json.match(/\b\d{12}\b/g) ?? [])].every((id) => id === '111111111111'));
+});
+
+test('the audio function has ffmpeg from a layer, little power, and one try', () => {
+  const t = synth();
+  const fns = Object.values(t.findResources('AWS::Lambda::Function')).map((f) => f.Properties as Record<string, unknown>);
+  const audio = fns.find((f) => (f.Layers as unknown[] | undefined)?.length)!;
+  assert.ok(audio, 'one function has the layer');
+  assert.equal((audio.EphemeralStorage as { Size: number }).Size, 2048);
+  assert.equal(audio.Timeout, 600);
+  assert.equal(fns.filter((f) => (f.Layers as unknown[] | undefined)?.length).length, 1, 'no other function carries ffmpeg');
+  t.hasResourceProperties('AWS::Lambda::EventInvokeConfig', { MaximumRetryAttempts: 0 });
+  t.resourceCountIs('AWS::Lambda::LayerVersion', 1);
+});
+
+test('the audio function may speak with Polly, read source audio, write generated audio, and update artifacts; nothing else', () => {
+  const t = synth();
+  const policies = Object.values(t.findResources('AWS::IAM::Policy')).filter((p) => JSON.stringify(p).includes('AudioFnServiceRole'));
+  assert.equal(policies.length, 1);
+  const statements = (policies[0].Properties as { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } }).PolicyDocument.Statement;
+  const actions = statements.flatMap((s) => [s.Action].flat()).sort();
+  assert.ok(actions.includes('polly:SynthesizeSpeech'));
+  assert.ok(!actions.some((a) => /Delete|BatchWrite|PutItem|dynamodb:Query|dynamodb:Scan|transcribe|states:|lambda:/i.test(a)), actions.join(','));
+  const s3 = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))));
+  assert.match(s3, /audio\/\*/);
+  assert.match(s3, /generated\/\*/);
+  assert.ok(!/transcripts\/|tmp\//.test(s3));
 });
