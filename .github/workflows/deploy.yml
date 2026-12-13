@@ -1,15 +1,23 @@
-# Deploys by hand only (Actions tab, "Run workflow", from main): a merge never deploys. AWS auth is
+# Deploys on every merge to main (and can be started by hand from main). Changes that cannot alter the deployed
+# app (documentation, the skill) are skipped. Checks run first and a failing check stops the deploy. AWS auth is
 # GitHub OIDC (see infra/lib/github-oidc-stack.ts), no long-lived keys. The deploy role ARN is a
 # secret so GitHub masks the account ID in it. Do not echo secrets.
 name: Deploy
 
 on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'skills/**'
+      - '.claude-plugin/**'
   workflow_dispatch: {}
 
 permissions:
   id-token: write
   contents: read
 
+# One deploy at a time; a newer merge waits for the running one instead of cancelling it half way.
 concurrency:
   group: deploy
   cancel-in-progress: false
