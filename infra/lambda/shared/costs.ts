@@ -61,6 +61,11 @@ export function cacheHitCost(original: CostRecord): CostRecord {
   return { estimate: true, currency: 'USD', priceTable: original.priceTable, cacheHit: true, lines: [], totalUsd: 0, savedUsd: original.totalUsd };
 }
 
+/** A cache hit when only the total of the original run is known (the shared transcript keeps just that). */
+export function cacheHitFromTotal(originalTotalUsd: number): CostRecord {
+  return { estimate: true, currency: 'USD', priceTable: PRICES.effective, cacheHit: true, lines: [], totalUsd: 0, savedUsd: round6(originalTotalUsd) };
+}
+
 /** Adds the lines of several records of one run (for example the transcription and a later step). */
 export function addCosts(a: CostRecord, b: CostRecord): CostRecord {
   if (a.priceTable !== b.priceTable) throw new Error('Cost records use different price tables');

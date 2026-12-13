@@ -53,7 +53,8 @@ test('S3 keys sit under their prefix and cannot escape it', () => {
   const s3 = transcriptS3Key({ audioSha256: SHA, engine: 'amazon-transcribe', language: 'nl', vocabulary: ['Merks'] });
   assert.ok(s3.startsWith(PREFIX.transcript));
   assert.match(s3, /^transcripts\/a{16}\/amazon-transcribe-nl-[0-9a-f]{8}\.json$/);
-  assert.equal(audioS3Key(SHA), `audio/${SHA}`);
+  assert.equal(audioS3Key(SHA, 'mp3'), `audio/${SHA}.mp3`);
+  for (const bad of ['', 'mp3/../x', 'MP3', 'toolong']) assert.throws(() => audioS3Key(SHA, bad), /extension/, bad);
   assert.ok(!s3.includes('..'));
   const g = generatedKey('t1', [{ type: 'narration', text: 'hoi' }], 'Laura');
   assert.match(generatedS3Key(g), /^generated\/[0-9a-f]{32}\.mp3$/);

@@ -4,6 +4,7 @@ import * as cdk from 'aws-cdk-lib';
 import { readDomainConfig } from '../lib/config';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
 import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
+import { PodcastSummarizerPipelineStack } from '../lib/pipeline-stack';
 import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 
@@ -26,6 +27,10 @@ const auth = new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: dom
 const storageName = stackName('Storage');
 assertOwnStackName(storageName);
 const storage = new PodcastSummarizerStorageStack(app, storageName, { env });
+
+const pipelineName = stackName('Pipeline');
+assertOwnStackName(pipelineName);
+new PodcastSummarizerPipelineStack(app, pipelineName, { env, storage });
 
 // The MCP server needs a domain (certificate, DNS, sign-in return address), so it exists only when one is configured.
 if (domain) {

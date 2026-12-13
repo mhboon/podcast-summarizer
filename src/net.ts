@@ -51,6 +51,8 @@ export interface GetOptions {
   /** Idle/connect timeout per request, ms. Default 30 000. */
   timeoutMs?: number;
   headers?: Record<string, string>;
+  /** Default GET. HEAD is for checking a file's ETag and size without downloading it. */
+  method?: 'GET' | 'HEAD';
   /** Default [80, 443]. */
   ports?: number[];
 }
@@ -91,7 +93,7 @@ function once(u: URL, opts: GetOptions): Promise<IncomingMessage> {
     const req = lib.request(
       u,
       {
-        method: 'GET',
+        method: opts.method ?? 'GET',
         headers: { 'user-agent': 'podcast-summarizer/0.1', ...opts.headers },
         lookup: opts.allowPrivate ? undefined : guardedLookup,
         timeout: opts.timeoutMs ?? 30_000,
