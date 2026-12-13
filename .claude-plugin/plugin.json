@@ -1,4 +1,4 @@
 {
   "name": "podcast-summary",
-  "description": "Turns a podcast link (Spotify, Apple Podcasts, an RSS feed or an audio URL) into a transcript with speakers and timestamps, then answers questions about it, summarizes it by topic (optionally as a PDF) and pulls out quotes. Use when the user gives a podcast or episode link, or asks what was said in a podcast episode. Needs the podcast-summarizer connector."
+  "description": "Turns a podcast link (Spotify, Apple Podcasts, an RSS feed or an audio URL) into a transcript with speakers and timestamps, then answers questions about it, summarizes it by topic (optionally as a PDF), pulls out quotes and can make a short audio with a narrator and fragments from the episode. Use when the user gives a podcast or episode link, or asks what was said in a podcast episode. Needs the podcast-summarizer connector."
 }
