@@ -45,9 +45,13 @@ const ENTITIES: Record<string, string> = { '&nbsp;': ' ', '&amp;': '&', '&quot;'
  * decoding them could put a tag back into the text, and the result is only ever used as plain text.
  */
 export function stripHtml(html: string): string {
-  return html
-    .replace(/<\s*(br|\/p|\/li|\/h\d)\s*\/?>/gi, '\n')
-    .replace(/<[^>]*>?/g, '')
+  let s = html.replace(/<\s*(br|\/p|\/li|\/h\d)\s*\/?>/gi, '\n');
+  // Repeat until stable: removing one tag can join the pieces around it into a new one ("<scr<b>ipt>").
+  for (let prev = ''; prev !== s; ) {
+    prev = s;
+    s = s.replace(/<[^>]*>?/g, '');
+  }
+  return s
     .replace(/&(?:nbsp|amp|quot|#0?39);/g, (m) => ENTITIES[m] ?? m)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
