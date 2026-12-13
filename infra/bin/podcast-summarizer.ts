@@ -3,6 +3,7 @@ import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { readDomainConfig } from '../lib/config';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
 import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 
@@ -20,8 +21,15 @@ export const domain = readDomainConfig({ env: process.env, context: (k) => app.n
 // stackName() in lib/naming.ts so it always starts with "PodcastSummarizer".
 const authName = stackName('Auth');
 assertOwnStackName(authName);
-new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain });
+const auth = new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain });
 
 const storageName = stackName('Storage');
 assertOwnStackName(storageName);
-new PodcastSummarizerStorageStack(app, storageName, { env });
+const storage = new PodcastSummarizerStorageStack(app, storageName, { env });
+
+// The MCP server needs a domain (certificate, DNS, sign-in return address), so it exists only when one is configured.
+if (domain) {
+  const mcpName = stackName('Mcp');
+  assertOwnStackName(mcpName);
+  new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
+}

@@ -63,6 +63,12 @@ export class PodcastSummarizerStorageStack extends Stack {
     });
 
     this.artifactsTable = table('ArtifactsTable', 'PodcastSummarizerArtifacts', 'artifactKey');
+    // "What transcripts exist", newest first.
+    this.artifactsTable.addGlobalSecondaryIndex({
+      indexName: 'byKind',
+      partitionKey: { name: 'kind', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'createdAt', type: dynamodb.AttributeType.STRING },
+    });
 
     new CfnOutput(this, 'DataBucketName', { value: this.bucket.bucketName });
   }

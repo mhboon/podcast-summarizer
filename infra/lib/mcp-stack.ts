@@ -1,0 +1,91 @@
+import * as path from 'node:path';
+import { Duration, Stack, type StackProps } from 'aws-cdk-lib';
+import * as acm from 'aws-cdk-lib/aws-certificatemanager';
+import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
+import * as route53 from 'aws-cdk-lib/aws-route53';
+import * as targets from 'aws-cdk-lib/aws-route53-targets';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import type { Construct } from 'constructs';
+import { PREFIX } from '../lambda/shared/retention';
+import type { PodcastSummarizerAuthStack } from './auth-stack';
+import type { PodcastSummarizerStorageStack } from './storage-stack';
+
+export interface McpStackProps extends StackProps {
+  auth: PodcastSummarizerAuthStack;
+  storage: PodcastSummarizerStorageStack;
+  hostedZoneId: string;
+  zoneName: string;
+  /** e.g. podcast.<zone> */
+  mcpDomain: string;
+}
+
+/**
+ * The MCP server: one stateless Lambda behind an HTTP API on its own domain. It is also the OAuth front for
+ * Cognito (see lambda/mcp/oauth.ts). Every /mcp request carries an access token that is checked here, and only
+ * members of the Members group get through.
+ */
+export class PodcastSummarizerMcpStack extends Stack {
+  constructor(scope: Construct, id: string, props: McpStackProps) {
+    super(scope, id, props);
+    const { auth, storage, mcpDomain } = props;
+    if (!auth.mcpClient || !auth.authBaseUrl) throw new Error('The auth stack has no MCP sign-in: is MCP_DOMAIN set?');
+
+    // Signs client ids, consent requests and sign-in state. Generated here, never in code or in the template.
+    // Replacing it signs out nobody; it only makes every registered app register again.
+    const signingSecret = new secretsmanager.Secret(this, 'McpSigningSecret', {
+      description: "Signs the MCP server's client ids, consent requests and sign-in state",
+      generateSecretString: { passwordLength: 64, excludePunctuation: true },
+    });
+
+    const fn = new NodejsFunction(this, 'McpFn', {
+      entry: path.join(__dirname, '../lambda/mcp/index.ts'),
+      runtime: lambda.Runtime.NODEJS_22_X,
+      timeout: Duration.seconds(25),
+      memorySize: 512,
+      environment: {
+        JOBS_TABLE: storage.jobsTable.tableName,
+        ARTIFACTS_TABLE: storage.artifactsTable.tableName,
+        DATA_BUCKET: storage.bucket.bucketName,
+        USER_POOL_ID: auth.userPool.userPoolId,
+        MCP_CLIENT_ID: auth.mcpClient.userPoolClientId,
+        COGNITO_BASE: auth.authBaseUrl,
+        MCP_BASE: `https://${mcpDomain}`,
+        SIGNING_SECRET_ARN: signingSecret.secretArn,
+      },
+    });
+    // Least privilege: jobs are read only; artifacts are read and updated (speaker names); only transcripts can be read from the bucket.
+    storage.jobsTable.grantReadData(fn);
+    // Artifacts: read, and update only (set_speaker_names). No create, no delete.
+    storage.artifactsTable.grantReadData(fn);
+    storage.artifactsTable.grant(fn, 'dynamodb:UpdateItem');
+    storage.bucket.grantRead(fn, `${PREFIX.transcript}*`);
+    signingSecret.grantRead(fn);
+    // To read the account behind a token (the access token has no e-mail address) and see if it is still enabled.
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [auth.userPool.userPoolArn] }));
+
+    const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: props.hostedZoneId, zoneName: props.zoneName });
+    const certificate = new acm.Certificate(this, 'McpCertificate', { domainName: mcpDomain, validation: acm.CertificateValidation.fromDns(zone) });
+    const domainName = new apigwv2.DomainName(this, 'McpDomain', { domainName: mcpDomain, certificate });
+
+    const api = new apigwv2.HttpApi(this, 'McpApi', {
+      apiName: 'podcast-summarizer-mcp',
+      // Only the real domain: no second, unprotected address.
+      disableExecuteApiEndpoint: true,
+      defaultDomainMapping: { domainName },
+    });
+    api.addRoutes({ path: '/{proxy+}', methods: [apigwv2.HttpMethod.ANY], integration: new HttpLambdaIntegration('McpIntegration', fn) });
+    // The address is open to the internet, so cap how fast it can be called.
+    const stage = api.defaultStage?.node.defaultChild as apigwv2.CfnStage;
+    stage.defaultRouteSettings = { throttlingRateLimit: 20, throttlingBurstLimit: 40 };
+
+    new route53.ARecord(this, 'McpA', {
+      zone,
+      recordName: mcpDomain,
+      target: route53.RecordTarget.fromAlias(new targets.ApiGatewayv2DomainProperties(domainName.regionalDomainName, domainName.regionalHostedZoneId)),
+    });
+  }
+}
