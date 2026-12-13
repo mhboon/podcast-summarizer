@@ -19,6 +19,18 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run build
-      - run: npm test
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run build
+      - name: Unit tests
+        run: npm test
+      - name: Lint infra
+        working-directory: infra
+        run: npm run lint
+      - name: Typecheck infra
+        working-directory: infra
+        run: npm run build
+      - name: Unit tests infra
+        working-directory: infra
+        run: npm test

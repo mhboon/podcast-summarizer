@@ -1,0 +1,272 @@
+{
+  "_source": "fortunasittard.nl/club/organisatie and /teams/fortuna (fetched 2026-12-12); owners from Wikipedia (Principion Holding, Özgür Işıtan Gün; possibly dated). Aliases are mishearings seen in the raw transcript.",
+  "entries": [
+    {
+      "canonical": "Martijn Merks",
+      "role": "algemeen directeur (interim)",
+      "fuzzy": [
+        "Merks"
+      ]
+    },
+    {
+      "canonical": "Joris Mathijsen",
+      "role": "technisch directeur",
+      "fuzzy": [
+        "Mathijsen"
+      ]
+    },
+    {
+      "canonical": "Mark Drost",
+      "role": "commercieel directeur",
+      "fuzzy": [
+        "Drost"
+      ]
+    },
+    {
+      "canonical": "Matthijs de Boer",
+      "role": "financieel directeur"
+    },
+    {
+      "canonical": "Danny Buijs",
+      "role": "hoofdtrainer",
+      "fuzzy": [
+        "Buijs"
+      ]
+    },
+    {
+      "canonical": "Adrie Poldervaart",
+      "role": "assistent-trainer",
+      "fuzzy": [
+        "Poldervaart"
+      ]
+    },
+    {
+      "canonical": "Kristof Aelbrecht",
+      "role": "assistent-trainer",
+      "fuzzy": [
+        "Aelbrecht"
+      ]
+    },
+    {
+      "canonical": "Mounir Azaoum",
+      "role": "assistent-trainer",
+      "fuzzy": [
+        "Azaoum"
+      ]
+    },
+    {
+      "canonical": "Marco van Duin",
+      "role": "keeperstrainer"
+    },
+    {
+      "canonical": "Danny van der Weerden",
+      "role": "teammanager"
+    },
+    {
+      "canonical": "Jos van de Mortel",
+      "role": "voorzitter RvC",
+      "fuzzy": [
+        "Mortel"
+      ]
+    },
+    {
+      "canonical": "Martijn van Helvert",
+      "role": "RvC",
+      "fuzzy": [
+        "Helvert"
+      ]
+    },
+    {
+      "canonical": "Ali Ontas",
+      "role": "RvC"
+    },
+    {
+      "canonical": "Cüneyt Zeman",
+      "role": "RvC"
+    },
+    {
+      "canonical": "Özgür Işıtan Gün",
+      "role": "eigenaar",
+      "aliases": [
+        "IZITAN"
+      ]
+    },
+    {
+      "canonical": "Principion",
+      "role": "eigenaar"
+    },
+    {
+      "canonical": "Luuk Koopmans",
+      "role": "keeper"
+    },
+    {
+      "canonical": "Mattijs Branderhorst",
+      "role": "keeper",
+      "fuzzy": [
+        "Branderhorst"
+      ]
+    },
+    {
+      "canonical": "Kaylen Reitmaier",
+      "role": "keeper",
+      "fuzzy": [
+        "Reitmaier"
+      ]
+    },
+    {
+      "canonical": "Siebe Wylin",
+      "role": "verdediger",
+      "fuzzy": [
+        "Wylin"
+      ]
+    },
+    {
+      "canonical": "Ivan Marquez",
+      "role": "verdediger"
+    },
+    {
+      "canonical": "Syb van Ottele",
+      "role": "verdediger",
+      "fuzzy": [
+        "Ottele"
+      ]
+    },
+    {
+      "canonical": "Ivo Pinto",
+      "role": "verdediger"
+    },
+    {
+      "canonical": "Justin Hubner",
+      "role": "verdediger",
+      "aliases": [
+        "Hupner"
+      ]
+    },
+    {
+      "canonical": "Rodrigo Guth",
+      "role": "verdediger"
+    },
+    {
+      "canonical": "Yassin Oukili",
+      "role": "middenvelder",
+      "fuzzy": [
+        "Oukili"
+      ]
+    },
+    {
+      "canonical": "Jasper Dahlhaus",
+      "role": "middenvelder",
+      "fuzzy": [
+        "Dahlhaus"
+      ]
+    },
+    {
+      "canonical": "Sven Simons",
+      "role": "middenvelder"
+    },
+    {
+      "canonical": "Nick de Groot",
+      "role": "middenvelder"
+    },
+    {
+      "canonical": "Edouard Michut",
+      "role": "middenvelder",
+      "fuzzy": [
+        "Michut"
+      ]
+    },
+    {
+      "canonical": "Philip Brittijn",
+      "role": "middenvelder",
+      "fuzzy": [
+        "Brittijn"
+      ],
+      "aliases": [
+        "Britein"
+      ]
+    },
+    {
+      "canonical": "Moussa Gbemou",
+      "role": "middenvelder",
+      "aliases": [
+        "Gebeemu"
+      ]
+    },
+    {
+      "canonical": "Gani Buyukhan",
+      "role": "middenvelder"
+    },
+    {
+      "canonical": "Mohamed Ihattaren",
+      "role": "middenvelder",
+      "fuzzy": [
+        "Ihattaren"
+      ]
+    },
+    {
+      "canonical": "Kristoffer Peterson",
+      "role": "aanvaller"
+    },
+    {
+      "canonical": "Anthony Descotte",
+      "role": "aanvaller",
+      "fuzzy": [
+        "Descotte"
+      ]
+    },
+    {
+      "canonical": "Ole Romeny",
+      "role": "aanvaller",
+      "fuzzy": [
+        "Romeny"
+      ]
+    },
+    {
+      "canonical": "Shiloh 't Zand",
+      "role": "aanvaller"
+    },
+    {
+      "canonical": "Lequincio Zeefuik",
+      "role": "aanvaller",
+      "fuzzy": [
+        "Zeefuik"
+      ]
+    },
+    {
+      "canonical": "Fortuna Sittard"
+    },
+    {
+      "canonical": "Zitterd Allein Podcast",
+      "aliases": [
+        "Zittardalijn podcast",
+        "Zittard Alleen podcast",
+        "Zittard Allein podcast",
+        "Zitterd Alleen podcast"
+      ]
+    },
+    {
+      "canonical": "Mike",
+      "role": "host"
+    },
+    {
+      "canonical": "Jiry",
+      "role": "host",
+      "aliases": [
+        "Jury",
+        "Jiri"
+      ]
+    },
+    {
+      "canonical": "Paul",
+      "role": "host"
+    },
+    {
+      "canonical": "Gaston",
+      "role": "host"
+    },
+    {
+      "canonical": "Bjorn",
+      "role": "host"
+    }
+  ]
+}

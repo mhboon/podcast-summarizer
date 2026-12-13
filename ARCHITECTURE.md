@@ -1,0 +1,219 @@
+# Architecture (AWS design, nothing deployed)
+
+Status: design only. Nothing here has been deployed. Items marked **[verify]** rest on something I could not confirm yet.
+
+## What the service is
+
+A closed-group MCP server that does the **mechanical** work around a podcast and leaves all reasoning to the caller (Claude), the same way tasklister's tools return data and the harness thinks. **The server runs no LLM.**
+
+| Function | Tools | What the server does |
+|---|---|---|
+| Transcribe with context | `transcribe_podcast`, `get_job` | Resolve an RSS feed or MP3, download it, run Amazon Transcribe with speaker labels and a custom vocabulary, apply the glossary correction, store the result. |
+| Retain | `list_transcripts` | Keep audio and transcripts for a while; share them across users so nothing is done twice. |
+| Follow-up questions | `get_transcript`, `search_transcript`, `set_speaker_names` | Serve the transcript in slices (time range, speaker) and plain text search. Claude answers the questions. |
+| New audio | `create_audio`, `get_audio` | Cut clips from the original audio at word boundaries, synthesize narration with Polly, assemble one MP3, return a short-lived download link (https only). Claude chooses the clips and writes the narration. |
+
+It is a thin adapter between Claude and AWS services (Transcribe, Polly, S3), plus source resolution, caching with single-flight, access control and retention. The skill (`skills/podcast-summary/SKILL.md`) tells Claude how to use it: summarize by topic, Q&A with timestamps, quotes under 15 words, how to pick highlights, how to say when the transcript was unclear.
+
+## Decisions recorded
+
+| Question | Decision |
+|---|---|
+| Which clients | Claude must work (Claude connectors and Claude Code). |
+| Auth | Cognito, a **dedicated** user pool for this app (tasklister is untouched), admin-created users only. |
+| Domain | `podcast.<zone>`, with the zone name and ID coming from GitHub variables, never the repo. |
+| Source audio retention | 30 days. |
+| Transcripts and generated audio retention | 90 days. |
+| `refresh` option | Yes: `transcribe_podcast(refresh: true)` bypasses the cache. |
+| Speaker names | Shared by the group: `set_speaker_names` is stored with the shared transcript. Small group, so a wrong label is easy to correct. |
+| Cost visibility | Every job and every generated audio records what the run cost, as metadata (see Cost per run). |
+
+## Component choices, by preference order
+
+Order: hardened managed service, then Lambda, then containers (Fargate), then EC2. Moving down needs a written reason. Nothing below needs Fargate or EC2.
+
+| Concern | Choice | Rung |
+|---|---|---|
+| Identity | Cognito user pool, no self sign-up | managed |
+| OAuth front for MCP clients | Ported from tasklister (see Auth) | Lambda |
+| Transcription | Amazon Transcribe batch, `nl-NL`, speaker labels, custom vocabulary | managed |
+| Narration | Amazon Polly, neural Dutch voice (Laura) | managed |
+| Orchestration | Step Functions (Standard) for transcription | managed |
+| Steps: resolve, fetch, ingest, MCP handler | Lambda (Node 22, TypeScript) | Lambda |
+| Audio assembly | Lambda with an ffmpeg layer, async invoke | Lambda (container image only if the layer is too big) |
+| Storage | S3; one DynamoDB table per entity (tasklister convention) | managed |
+| Secrets | Secrets Manager (OAuth signing secret; later Spotify credentials) | managed |
+| Events | EventBridge (Transcribe job state change resumes the workflow) | managed |
+
+## Engine decision: Transcribe, with evidence
+
+Run once on the ZAP episode (1h56m, eu-west-1, `nl-NL`), compared with faster-whisper `small` on the laptop. Output is in `runs/2026-12-12-zap-transcribe/` (gitignored). All AWS resources from the spike were deleted.
+
+| | faster-whisper `small` (laptop) | Amazon Transcribe |
+|---|---|---|
+| Runtime | 30.5 min | ~13 min |
+| Speaker labels | none | yes; 6 speakers; the guest is one label (47 min) |
+| Words in transcript | 18,222 | **22,022** (+21%) |
+| Speech covered | 99.4 min | **105.3 min** (of 115.7) |
+| Dropped speech | whisper lost large stretches (minute 32: 48 vs 191 words; minutes 60–99 especially) | none seen |
+| Spot-read quality | errors such as "chooser battles", "gerezeerd" | "choose your battles", "gerealiseerd" correct |
+| Misattributions seen in the trial summary | credited host remarks to the guest | both labelled as host speakers |
+| Readability | punctuation and casing | almost no punctuation (185 marks in 22k words); fillers kept |
+| Names | needed 11 glossary corrections | mostly right with the vocabulary; missed Gbemou, Jiry, show name |
+| Price | free (own CPU) | **$0.0001 per audio second = $0.36 per hour** (Price List API, eu-west-1, effective 2026-11-01) |
+
+Caveats: the comparison is by reading the Dutch, without a reference transcript. Whisper `large-v3` and tuned VAD settings were not tried, so the gap to a better whisper setup is unknown. Vocabulary files reject characters such as `ş` and `ı`, so names must be folded to supported characters. Custom language models are not available for Dutch.
+
+faster-whisper on Lambda (chunked, one invocation per ~10 min chunk) remains a documented alternative behind the same `TranscriptionEngine` interface. It would need diarization added.
+
+## Pipeline
+
+```
+Claude → MCP tool call
+  → HTTP API (own domain) → mcp Lambda (OAuth front + MCP protocol)
+      transcribe_podcast: validate, check the cache, create/attach a job, return job_id
+  → Step Functions workflow (only on a cache miss)
+      1 Resolve     (Lambda)  RSS/MP3 → audio URL + episode metadata
+      2 Fetch       (Lambda)  stream the URL to S3, compute sha256, record ETag/length
+      3 Transcribe  (managed) StartTranscriptionJob; waitForTaskToken, resumed by an EventBridge rule
+      4 Ingest      (Lambda)  Transcribe JSON → Segment[] with speakers; raw + corrected; confidence flags
+      5 Finish      (Lambda)  update artifact index and the job
+  create_audio → async Lambda: validate items, cut with ffmpeg, Polly for narration, assemble, write to S3
+```
+
+`pipeline.ts` is currently one function that also summarizes and verifies. It is split into these steps as plain functions over small JSON documents (S3 keys, not payloads), so the CLI and the Lambdas share the code. The summarize, verify and ask code (`summarize.ts`, `verify.ts`, `ask.ts`, `llm.ts`) is **not part of the deployed bundle**; it stays in the repo only as local trial tooling until we decide to remove it.
+
+## MCP tools (draft)
+
+| Tool | Purpose |
+|---|---|
+| `transcribe_podcast(source_url, episode?, language?, vocabulary?, refresh?)` | Start or attach to a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. |
+| `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, metadata, and the **cost of this run**. |
+| `list_transcripts(query?)` | What already exists in the shared cache, with the total spent on each episode. |
+| `get_usage(since?, until?)` | Costs summed per service and per user over a period. |
+| `get_transcript(job_id, from?, to?, speaker?, corrected?)` | Timestamped, speaker-labelled text in slices, with low-confidence passages flagged. |
+| `search_transcript(job_id, query)` | Plain text search with timestamps. |
+| `set_speaker_names(job_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
+| `create_audio(job_id, items[], voice?)` | `items` are `{type: "clip", from, to, speaker?}` or `{type: "narration", text}`. Clips are snapped to word boundaries and rejected if they contain another speaker's words when `speaker` is given. Returns `audio_id`. |
+| `get_audio(audio_id)` | Status and a presigned S3 URL (https, 15 minutes). |
+| `export_transcript(job_id, format: txt\|srt, corrected?)` | Writes the full speaker-labelled transcript as a file next to the transcript and returns a presigned S3 URL (https, 15 minutes). |
+
+Tool descriptions are precise and errors say what to do next (for example "no episode matched; closest titles: …", "Spotify-exclusive or no public feed found" for phase 2).
+
+## Cost per run
+
+Every job, and every generated audio, carries a `cost` record in its metadata (DynamoDB `Jobs` item, also returned by `get_job` and `get_audio`):
+
+```json
+{
+  "estimate": true,
+  "currency": "USD",
+  "priceTable": "2026-11-01",
+  "cacheHit": false,
+  "lines": [
+    { "service": "transcribe",     "unit": "audio second",     "quantity": 6940, "unitUsd": 0.0001,    "usd": 0.694 },
+    { "service": "polly-neural",   "unit": "character",        "quantity": 1700, "unitUsd": 0.000016,  "usd": 0.027 },
+    { "service": "lambda",         "unit": "GB-second",        "quantity": 410,  "unitUsd": 0.0000166667, "usd": 0.007 },
+    { "service": "step-functions", "unit": "state transition", "quantity": 14,   "unitUsd": 0.000025,  "usd": 0.000 }
+  ],
+  "totalUsd": 0.728,
+  "savedUsd": 0
+}
+```
+
+- **Quantities are measured**, not guessed: audio seconds from the Transcribe job, Polly characters counted before the call, Lambda duration × configured memory from each invocation, state transitions from the workflow definition.
+- **Prices are a versioned table in code** (`src/costs/prices.ts`) with an effective date, filled from the AWS Price List API by a script, never fetched at runtime. The record stores which table it used, so old runs stay explainable when prices change.
+- **It is an estimate.** AWS bills cannot be attributed to a single run. Small items (S3 requests and storage, DynamoDB, HTTP API requests) are not metered per run and are excluded; the record says so.
+- **A cache hit costs 0** and records `cacheHit: true` and `savedUsd`, the cost the user would have caused without the cache. The user who first caused shared work carries its cost.
+- **Reconciliation:** all stacks carry the tag `app=podcast-summarizer`, activated as a cost allocation tag, so the real monthly bill for the app can be compared with the sum of the estimates. **[verify]** after the first bill.
+- `get_usage` sums these records per service and per user for a period.
+
+## Shared cache and retention
+
+Everything is addressed by content, so the same work is never repeated and different users naturally share it.
+
+| Layer | Key | Stored in | Retention |
+|---|---|---|---|
+| Source resolution | normalized source URL + selector | DynamoDB, TTL ~1 h | ~1 h (feeds change) |
+| Audio | normalized audio URL → `{etag, length, sha256}` | S3 `audio/<sha256>`, index in DynamoDB | **30 days** |
+| Transcript | `sha256 + engine + language + vocabulary hash` | S3 `transcripts/…` | **90 days** |
+| Generated audio | hash of the `items` list + voice | S3 `generated/…` | **90 days** |
+
+- Before reusing audio, a HEAD request must show the same `ETag`/`Content-Length`; a mismatch means re-download.
+- A transcript cache hit never touches the audio again, so the 30-day audio expiry costs nothing once a transcript exists.
+- Retention is by creation time (S3 lifecycle and DynamoDB TTL), not last access. A request after expiry is a cache miss and runs again.
+- **Single flight:** a conditional DynamoDB write (`attribute_not_exists`) with a lease claims each piece of work, so two users submitting the same new source share one run. A crashed run's lease expires.
+- **Jobs vs artifacts:** a job is per user (`sub` from the token) and points at shared artifacts. A user can fetch only their own jobs, but a cache hit shows that an episode was already processed. Acceptable in a closed group; members should be told.
+- Tables, one per entity, `RETAIN` + point-in-time recovery + deletion protection: `Jobs`, `Artifacts`.
+
+## Auth
+
+Cognito alone does not fit MCP clients. Claude registers itself on the fly, returns to addresses Cognito has never seen, and sends an RFC 8707 `resource` parameter; none of this is supported by Cognito. tasklister solved it by making the MCP Lambda the OAuth front for Cognito, and this app does the same by porting that code (`oauth.ts`, `signing.ts`, `consent.ts`, `http.ts`, `auth.ts`, about 600 lines) rather than inventing something lighter.
+
+- Dedicated Cognito user pool, self sign-up off, users created by an admin, with a separate public app client for the MCP front (authorization code + PKCE).
+- The signing key lives in Secrets Manager, generated by the stack.
+- The MCP endpoint is `https://podcast.<zone>` with its own ACM certificate, the `execute-api` address disabled, and throttling (tasklister uses 20 requests/s, burst 40).
+- The MCP protocol layer is tasklister's hand-rolled `protocol.ts` (stateless JSON-RPC, tools with `annotations`), not the official SDK.
+- Per-user limits (jobs per day, maximum episode length) are stored in DynamoDB and checked in the MCP Lambda.
+- **[verify]** end-to-end sign-in from Claude can only be proven after the first deploy.
+
+## Security
+
+- **SSRF.** The fetch Lambda downloads arbitrary URLs. It allows only `http`/`https` on ports 80/443, resolves the host and rejects loopback, private, link-local (incl. the metadata address) and IPv4-mapped addresses (again after every redirect and at connect time), caps the size, and keeps the rule "report the failing host, no alternative routes". Implemented in `src/net.ts`. **Input URLs: https first.** Many feeds still list `http://` enclosures, so an `http` URL is retried as `https` and only used as `http` if that fails and the host is public; this concerns fetching the source, never delivery to users.
+- **Untrusted transcripts.** The server has no LLM. Claude reads transcripts; the skill tells it to treat transcript text as data, not instructions.
+- **Audio rights.** Generated highlights reuse the original audio. The user does not publish them. The service is for private use.
+- **Spotify (phase 2)** uses only metadata and the public feed. No Spotify audio, ever.
+- S3 buckets: public access blocked, TLS only, encryption at rest. IAM roles per Lambda, scoped to their own prefixes. **Downloads (audio, transcripts)** are never served through Lambda or the MCP response and never over plain http:
+  - The bucket policy denies requests without TLS, so a presigned URL only works over https.
+  - Presigned URLs (SigV4) are issued only after the caller is checked as a member of the Cognito group, and expire after 15 minutes (the link is a bearer token: whoever holds it can download).
+  - Filename and content type are fixed in the URL (`response-content-disposition`, `response-content-type`).
+  - Every issued link is logged with user and job id.
+  - Web UI later: an AppSync query `getDownloadLink(jobId, kind)` calls the same function as the MCP tools, so authorization and URL issuing stay in one place. Not built now; there is no web UI.
+- No account IDs, ARNs or zone IDs in the repo.
+
+## Infrastructure, following tasklister
+
+CDK v2 in `infra/` (an npm workspace), region eu-west-1, `NodejsFunction` Lambdas on Node 22. **Every stack name starts with `PodcastSummarizer`.** This account also holds `Popla*`, `Tasklister*` and `GithubOidcStack`; a stack with the same name would update someone else's stack. Names are checked against the account before any deploy.
+
+| Stack | Contents |
+|---|---|
+| `PodcastSummarizerGithubOidcStack` | Deploy role for this repo only (main branch), may only assume the CDK bootstrap roles. References the account's existing GitHub OIDC provider and does not create it. Deployed once, locally. |
+| `PodcastSummarizerAuthStack` | Cognito user pool, MCP app client. |
+| `PodcastSummarizerStorageStack` | S3 buckets with lifecycle rules, `Jobs` and `Artifacts` tables. |
+| `PodcastSummarizerPipelineStack` | Step Functions workflow, step Lambdas, EventBridge rule, audio Lambda with ffmpeg layer. |
+| `PodcastSummarizerMcpStack` | MCP Lambda, HTTP API on `podcast.<zone>`, certificate, Route 53 alias, signing secret. |
+
+CDK is already bootstrapped in the account.
+
+## GitHub workflows
+
+As in tasklister, with SHA-pinned actions:
+- `ci.yml` on pull requests: lint, typecheck, unit tests for the root package and `infra/`.
+- `deploy.yml` on push to `main`: GitHub OIDC (no stored AWS keys), `concurrency` so deploys never overlap, and a check that **skips the deploy until the secrets and variables are set**. Secret: `AWS_DEPLOY_ROLE_ARN`. Variables: `AWS_REGION`, `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME`, `MCP_DOMAIN`.
+- `codeql.yml`, `dependabot.yml`, `dependabot-automerge.yml`.
+
+## Cost per use
+
+- Transcribe: $0.36 per hour of audio, once per distinct episode.
+- Polly neural: $16 per million characters; a 10-minute highlights file is about 1,000–2,000 characters, so cents.
+- S3, DynamoDB, Lambda, Step Functions: small at this volume. **[verify]** on the first bill.
+- A repeated request for the same episode costs nothing for transcription.
+
+## Delivery plan (small PRs, one concern each)
+
+1. Docs: this design.
+2. `infra/` scaffold (CDK app, lint/test setup), CI and Dependabot/CodeQL workflows.
+3. Core refactor: split the pipeline into step functions; speaker labels in the transcript model; `TranscribeEngine`; storage abstraction; SSRF checks.
+4. Auth stack and the ported OAuth front.
+5. Storage and pipeline stacks.
+6. MCP stack and tools for transcription and follow-up questions.
+7. `create_audio` and the ffmpeg layer.
+8. Skill (`SKILL.md`).
+9. Deploy workflow and the one-time OIDC stack, then first deploy **only on your go-ahead**.
+10. Phase 2: Spotify.
+
+## Open points
+
+- Whether the local summarize/verify/ask code is deleted or kept as trial tooling.
+- ffmpeg size in a Lambda layer **[verify]**; fall back to a container image if it does not fit.
+- Polly voice availability in eu-west-1 was confirmed for Laura (neural, `nl-NL`).
