@@ -22,7 +22,9 @@
     "typescript-eslint": "^8.72.1"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1189.0",
     "aws-cdk-lib": "^2.275.0",
+    "aws-jwt-verify": "^5.2.1",
     "constructs": "^10.4.2",
     "source-map-support": "^0.5.21"
   }
