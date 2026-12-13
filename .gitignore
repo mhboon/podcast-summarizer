@@ -12,3 +12,6 @@ cdk.out/
 # CDK
 infra/cdk.out/
 infra/cdk-outputs*.json
+
+# ffmpeg binary for the audio layer (see layers/ffmpeg/README.md)
+infra/layers/ffmpeg/bin/

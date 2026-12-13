@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { UserError } from '../../../src/errors';
 import { isPublicAddress } from '../../../src/net';
-import { formatTranscript, parseStamp, stamp, type Segment } from '../../../src/types';
-import { normalizeSourceUrl } from '../shared/cache-keys';
+import { formatTranscript, stamp, type Segment } from '../../../src/types';
+import { checkVoice, cleanNarration, defaultVoice, planAudio, AUDIO_LIMITS, ALL_VOICES } from '../shared/audio-plan';
+import { generatedKey, normalizeSourceUrl, type AudioItem } from '../shared/cache-keys';
 import { expiresAt } from '../shared/retention';
+import { parseSeconds } from '../shared/time';
 import { canonicalLanguage } from '../shared/transcribe-params';
-import type { JobItem, TranscriptArtifact } from '../shared/model';
+import type { AudioArtifact, JobItem, TranscriptArtifact } from '../shared/model';
 import type { Ctx } from './auth';
 import type { Deps } from './deps';
 import { isIP } from 'node:net';
@@ -68,6 +70,33 @@ export const TOOLS: ToolDef[] = [
     annotations: READ,
   },
   {
+    name: 'create_audio',
+    description:
+      'Makes one MP3 from a transcript: clips cut from the original episode and narration spoken by a computer voice, played in the order given. You choose the clips and write the narration, for example from what the user asked for (a 5 minute recap, the best answers of one guest, an introduction). Returns an audio_id; follow it with get_audio, which gives the download link when it is ready (usually under a minute). ' +
+      `Limits: at most ${AUDIO_LIMITS.items} items, each clip at most ${AUDIO_LIMITS.clipSeconds} seconds and ${AUDIO_LIMITS.totalClipSeconds / 60} minutes in total, narration at most ${AUDIO_LIMITS.narrationChars} characters in total. Clips come from the original audio, which is kept 30 days after the transcription; after that only narration works. ` +
+      'Clips are snapped to whole words. Give speaker on a clip to be sure it is one person: it is refused if someone else speaks in between. The same request again returns the same file at no cost. Narration costs about 1.6 cents per thousand characters; get_audio shows the real cost.',
+    inputSchema: obj(
+      {
+        transcript_id: str('From list_transcripts or get_job'),
+        items: {
+          type: 'array',
+          description: 'In playing order. {"type":"clip","from":"00:12:05","to":"00:12:40","speaker":"spk_2"} or {"type":"narration","text":"..."}. speaker is optional: a label or a name set with set_speaker_names.',
+          items: { type: 'object' },
+        },
+        voice: str(`Narration voice (all neural). Default: the transcript language. One of: ${[...ALL_VOICES].join(', ')}.`),
+        brief: str('What this audio is for, in the user\'s words (optional; kept with the file as a note).'),
+      },
+      ['transcript_id', 'items']
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'get_audio',
+    description: 'Status of audio made with create_audio. When it is ready this gives a download link (https, valid for 15 minutes; ask again for a new one), the length, and what it cost. Give the link to the user to open or download.',
+    inputSchema: obj({ audio_id: str('The audio_id returned by create_audio') }, ['audio_id']),
+    annotations: READ,
+  },
+  {
     name: 'set_speaker_names',
     description: 'Names the speakers of a transcript, for example {"spk_3": "Martijn Merks"}. The names are shared with the whole group and replace earlier ones; pass an empty string to remove a name. Look at a few lines of each speaker first: the labels only say who is the same person, not who it is.',
     inputSchema: obj({ transcript_id: str('From list_transcripts or get_job'), names: { type: 'object', description: 'Label to name', additionalProperties: { type: 'string' } } }, ['transcript_id', 'names']),
@@ -88,6 +117,12 @@ const MAX_NAME_LENGTH = 60;
 export const MAX_ACTIVE_JOBS = 3;
 /** Transcriptions a person can start per UTC day, whatever the cache holds: the ceiling on a runaway client. */
 export const MAX_JOBS_PER_DAY = 10;
+/** New audio files per person per UTC day (each costs Polly and Lambda time, and a cache hit does not count). */
+export const MAX_AUDIO_PER_DAY = 10;
+/** The audio Lambda runs for 10 minutes at most; a run still "processing" after this is dead. */
+export const AUDIO_STALE_SECONDS = 15 * 60;
+const AUDIO_ID = /^gen#[0-9a-f]{32}$/;
+const DOWNLOAD_LINK_SECONDS = 900;
 const MAX_URL_LENGTH = 2000;
 const MAX_EPISODE_LENGTH = 200;
 
@@ -105,8 +140,8 @@ function optionalString(args: Record<string, unknown>, key: string): string | un
 
 /** "1:55:40", "55:40" or seconds as text or number, to seconds. */
 export function parseTime(raw: string, field: string): number {
-  const v = /^\d+(\.\d+)?$/.test(raw) ? Number(raw) : /^\d{1,2}(:\d{1,2}){1,2}$/.test(raw) ? parseStamp(raw) : NaN;
-  if (!Number.isFinite(v)) throw new ToolError(`${field} must look like 00:20:00, 20:00 or a number of seconds.`);
+  const v = parseSeconds(raw);
+  if (v === null) throw new ToolError(`${field} must look like 00:20:00, 20:00 or a number of seconds.`);
   return v;
 }
 
@@ -255,6 +290,69 @@ export async function runTool(ctx: Ctx, name: string, args: Record<string, unkno
         if (hits.length === 0) return ok(`"${q}" is not said in this transcript. The speech recogniser may have spelled it differently; try a part of the word.`);
         const lines = formatTranscript(hits.slice(0, MAX_MATCHES), names).trimEnd().split('\n').map((l, i) => l + flag(hits[i]));
         return ok(`${hits.length} match${hits.length === 1 ? '' : 'es'}${hits.length > MAX_MATCHES ? ` (first ${MAX_MATCHES} shown)` : ''}:\n${lines.join('\n')}`);
+      }
+      case 'create_audio': {
+        const { art, transcript } = await transcriptOf(deps, requireString(args, 'transcript_id'));
+        const id = requireString(args, 'transcript_id');
+        const rawItems = args.items;
+        const wantsClips = Array.isArray(rawItems) && rawItems.some((i) => (i as { type?: unknown } | null)?.type === 'clip');
+        const canCut = wantsClips && !!art.audioS3Key && (await deps.sourceAudioExists(art.audioS3Key));
+        const voice = optionalString(args, 'voice') ? checkVoice(optionalString(args, 'voice')!) : defaultVoice(art.language);
+        const brief = optionalString(args, 'brief');
+        const steps = planAudio(transcript, art.speakerNames ?? {}, rawItems, canCut);
+        const key = generatedKey(id, steps as unknown as AudioItem[], voice);
+        const nowS = Math.floor(Date.now() / 1000);
+
+        const existing = await deps.getAudioArtifact(key);
+        if (existing?.status === 'ready') return ok({ audio_id: key, status: 'ready', note: 'This exact audio was made before. Use get_audio for the link.' });
+        if (existing?.status === 'processing' && existing.startedAt > nowS - AUDIO_STALE_SECONDS) return ok({ audio_id: key, status: 'processing', note: 'This audio is already being made. Follow it with get_audio.' });
+
+        if (!(await deps.takeDailySlot(ctx.userId, `audio-${new Date().toISOString().slice(0, 10)}`, MAX_AUDIO_PER_DAY))) {
+          throw new ToolError(`You have made ${MAX_AUDIO_PER_DAY} audio files today, which is the daily limit. It resets at midnight UTC.`);
+        }
+        const item: AudioArtifact = {
+          artifactKey: key,
+          kind: 'audio',
+          status: 'processing',
+          createdAt: new Date().toISOString(),
+          startedAt: nowS,
+          transcriptId: id,
+          voice,
+          steps,
+          ...(brief ? { brief: cleanNarration(brief).slice(0, AUDIO_LIMITS.briefChars) } : {}),
+          createdBy: ctx.userId,
+          expiresAt: expiresAt('generated'),
+        };
+        const claim = await deps.claimAudio(item, nowS - AUDIO_STALE_SECONDS);
+        if (!claim.claimed) return ok({ audio_id: key, status: claim.item.status, note: 'Someone just asked for the same audio. Follow it with get_audio.' });
+        try {
+          await deps.startAudio(key);
+        } catch (e) {
+          await deps.markAudioFailed(key, 'The audio could not be started. Try again.').catch(() => undefined);
+          throw e;
+        }
+        return ok({ audio_id: key, status: 'processing', note: 'Started. Follow it with get_audio; it is usually ready within a minute.' });
+      }
+      case 'get_audio': {
+        const id = requireString(args, 'audio_id');
+        const item = AUDIO_ID.test(id) ? await deps.getAudioArtifact(id) : null;
+        if (!item) throw new ToolError('No audio with that id. Generated audio is kept for 90 days; create_audio makes it again.');
+        const dead = item.status === 'processing' && item.startedAt < Math.floor(Date.now() / 1000) - AUDIO_STALE_SECONDS;
+        if (item.status === 'processing' && !dead) return ok({ audio_id: id, status: 'processing', note: 'Not ready yet. Ask again in a few seconds.' });
+        if (item.status === 'failed' || dead) return ok({ audio_id: id, status: 'failed', error: dead ? 'It took too long and was stopped. Ask create_audio again.' : (item.error ?? 'Failed.') });
+        const link = await deps.audioLink(item.s3Key!, `podcast-audio-${id.slice(4, 12)}.mp3`, DOWNLOAD_LINK_SECONDS);
+        // A record of who asked for a link, never the link itself.
+        console.log(JSON.stringify({ event: 'audio_link', audio: id, user: ctx.userId }));
+        return ok({
+          audio_id: id,
+          status: 'ready',
+          download_url: link,
+          link_valid_for: '15 minutes',
+          length: stamp(item.durationSec ?? 0),
+          megabytes: Math.round(((item.bytes ?? 0) / 1048576) * 10) / 10,
+          ...(item.brief ? { brief: item.brief } : {}),
+          cost_usd: item.cost?.totalUsd,
+        });
       }
       case 'set_speaker_names': {
         const id = requireString(args, 'transcript_id');

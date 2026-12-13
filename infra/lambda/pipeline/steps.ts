@@ -148,6 +148,7 @@ export async function ingestStep(input: Flow, io: PipelineIO): Promise<Flow> {
     language,
     durationSec: Math.round(transcript.duration),
     engine: ENGINE,
+    ...(input.audioS3Key ? { audioS3Key: input.audioS3Key } : {}),
     ...(input.episodeTitle ? { episodeTitle: input.episodeTitle } : {}),
     totalCostUsd: cost.totalUsd,
     expiresAt: expiresAt('transcript', io.nowMs()),

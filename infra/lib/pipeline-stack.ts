@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
-import { Duration, Stack, type StackProps } from 'aws-cdk-lib';
+import { Duration, Size, Stack, type StackProps } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import { NodejsFunction } from 'aws-cdk-lib/aws-lambda-nodejs';
@@ -31,6 +32,8 @@ const JOB_NAME_PREFIX = 'ps-';
  */
 export class PodcastSummarizerPipelineStack extends Stack {
   public readonly stateMachine: sfn.StateMachine;
+  /** Makes generated audio (create_audio); started by the MCP Lambda, not by the workflow. */
+  public readonly audioFn: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: PipelineStackProps) {
     super(scope, id, props);
@@ -75,6 +78,36 @@ export class PodcastSummarizerPipelineStack extends Stack {
     bucket.grantRead(ingestFn, `${PREFIX.tmp}*`);
     bucket.grantPut(ingestFn, `${PREFIX.transcript}*`);
     bucket.grantDelete(ingestFn, `${PREFIX.tmp}*`);
+
+    // ---- generated audio: one function with ffmpeg (a layer) and Polly. Not part of the transcription workflow.
+    const ffmpegDir = path.join(__dirname, '../layers/ffmpeg');
+    if (process.env.REQUIRE_FFMPEG === '1' && !existsSync(path.join(ffmpegDir, 'bin/ffmpeg'))) {
+      throw new Error('REQUIRE_FFMPEG=1 but layers/ffmpeg/bin/ffmpeg is missing. Run infra/scripts/fetch-ffmpeg.sh first.');
+    }
+    const ffmpegLayer = new lambda.LayerVersion(this, 'FfmpegLayer', {
+      code: lambda.Code.fromAsset(ffmpegDir, { exclude: ['README.md'] }),
+      description: 'Static ffmpeg at /opt/bin/ffmpeg',
+      compatibleRuntimes: [lambda.Runtime.NODEJS_22_X],
+    });
+    const audioFn = new NodejsFunction(this, 'AudioFn', {
+      entry: path.join(__dirname, '../lambda/audio/handler.ts'),
+      runtime: lambda.Runtime.NODEJS_22_X,
+      memorySize: 1024,
+      timeout: Duration.minutes(10),
+      // The source audio (up to 400 MB) is copied here to be cut.
+      ephemeralStorageSize: Size.gibibytes(2),
+      layers: [ffmpegLayer],
+      logGroup: new logs.LogGroup(this, 'AudioFnLogs', { retention: logs.RetentionDays.ONE_MONTH }),
+      // A run that fails is recorded as failed by itself; a retry would only pay twice.
+      retryAttempts: 0,
+      environment: { ARTIFACTS_TABLE: artifactsTable.tableName, DATA_BUCKET: bucket.bucketName },
+    });
+    this.audioFn = audioFn;
+    artifactsTable.grant(audioFn, 'dynamodb:GetItem', 'dynamodb:UpdateItem');
+    bucket.grantRead(audioFn, `${PREFIX.audio}*`);
+    bucket.grantPut(audioFn, `${PREFIX.generated}*`);
+    // Polly has no resource to scope this to.
+    audioFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['polly:SynthesizeSpeech'], resources: ['*'] }));
 
     const failJob = new tasks.LambdaInvoke(this, 'Fail job', { lambdaFunction: failFn, payloadResponseOnly: true });
     const jobFailed = new sfn.Fail(this, 'Job failed', { cause: 'The job was recorded as failed; see the job item for the message.' });

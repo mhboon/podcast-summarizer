@@ -33,7 +33,7 @@ test('one Lambda with the settings it needs, and no secret in its environment', 
   t.hasResourceProperties('AWS::Lambda::Function', {
     Runtime: 'nodejs22.x',
     Timeout: 25,
-    Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', STATE_MACHINE_ARN: Match.anyValue(), JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
+    Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', STATE_MACHINE_ARN: Match.anyValue(), AUDIO_FUNCTION: Match.anyValue(), JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
   });
   const fn = Object.values(t.findResources('AWS::Lambda::Function')).find((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { Environment: { Variables: Record<string, unknown> } } };
   const keys = Object.keys(fn.Properties.Environment.Variables).filter((k) => !k.startsWith('AWS_'));
@@ -74,6 +74,14 @@ test('the Lambda may read jobs and create or update them, read and update artifa
     assert.ok(JSON.stringify(s.Resource).includes('JobsTable'), 'PutItem is on the jobs table');
     assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
   }
+  // it may start the audio function (and only that one), and read generated audio and source audio (to link and to check it is there)
+  const invokes = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('lambda:')));
+  assert.equal(invokes.length, 1);
+  assert.deepEqual([invokes[0].Action].flat(), ['lambda:InvokeFunction']);
+  assert.ok(!JSON.stringify(invokes[0].Resource).includes('*') || JSON.stringify(invokes[0].Resource).includes('Fn::GetAtt') || JSON.stringify(invokes[0].Resource).includes('Fn::ImportValue'));
+  const s3Reads = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))));
+  assert.match(s3Reads, /generated\/\*/);
+  assert.ok(![...statements].some((s) => [s.Action].flat().some((a) => /^s3:(Put|Delete)/.test(a))), 'the MCP Lambda never writes to the bucket');
   // the only Step Functions right is to start our own workflow
   const sfnActions = actions.filter((a) => a.startsWith('states:'));
   assert.deepEqual([...new Set(sfnActions)], ['states:StartExecution']);

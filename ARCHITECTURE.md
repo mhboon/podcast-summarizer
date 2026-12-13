@@ -98,7 +98,7 @@ Transcript tools take a `transcript_id` (from `get_job` or `list_transcripts`), 
 | `get_transcript(transcript_id, from?, to?, speaker?)` | Timestamped, speaker-labelled text in slices, with low-confidence passages flagged. |
 | `search_transcript(transcript_id, query)` | Plain text search with timestamps. |
 | `set_speaker_names(transcript_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
-| `create_audio(job_id, items[], voice?)` | `items` are `{type: "clip", from, to, speaker?}` or `{type: "narration", text}`. Clips are snapped to word boundaries and rejected if they contain another speaker's words when `speaker` is given. Returns `audio_id`. |
+| `create_audio(transcript_id, items[], voice?, brief?)` | `items` are `{type: "clip", from, to, speaker?}` or `{type: "narration", text}`. Clips are snapped to word boundaries and rejected if they contain another speaker's words when `speaker` is given. Limits: 40 items, 180 s per clip, 20 min of clips, 8,000 narration characters, 10 new files per person per day. `brief` is the person's own words about what it is for; a note only, not part of the cache key. Clips need the source audio, which is kept 30 days (shorter than the transcript); after that only narration works. Returns `audio_id`. Claude, not the server, turns the person's prompt into the items. |
 | `get_audio(audio_id)` | Status and a presigned S3 URL (https, 15 minutes). |
 | `export_transcript(job_id, format: txt\|srt, corrected?)` | Writes the full speaker-labelled transcript as a file next to the transcript and returns a presigned S3 URL (https, 15 minutes). |
 
@@ -231,3 +231,10 @@ An independent read-only review of `main` found nothing critical. Fixes made fro
 - The deploy region is fixed to eu-west-1; Lambda logs expire after 30 days.
 
 Known and accepted for a one-person group: no MFA on Cognito, no reserved Lambda concurrency (a quota change could break a deploy in a shared account), stuck jobs count toward the running limit until their 90-day expiry.
+
+## Generated audio (create_audio)
+
+- One Lambda (`AudioFn`, 1 GB, 2 GB scratch, 10 min, no retries) with a static ffmpeg in a layer and Polly neural voices. It is started by the MCP Lambda with an asynchronous invoke and records its own result (`ready` or `failed`) in the Artifacts table.
+- Same content, same file: the key is a hash of the transcript, the steps (times already snapped to words) and the voice. A running or finished one is reused; a failed or dead one (still "processing" after 15 minutes) is taken over by a conditional update.
+- The ffmpeg binary is not in git. `infra/scripts/fetch-ffmpeg.sh` downloads a pinned build and checks it against the publisher's md5 (the sha256 of what was used is logged); the deploy workflow runs it and sets `REQUIRE_FFMPEG=1`, so a deploy without the binary fails at synth. It handles untrusted audio, so keep it current (Dependabot cannot see it).
+- Downloads: `get_audio` gives a presigned https link, 15 minutes, and logs who asked (never the link).
