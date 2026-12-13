@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { rename, stat, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { UserError } from './errors';
-import { safeGet, type GetOptions } from './net';
+import { safeGetPreferHttps, type GetOptions } from './net';
 
 export interface Downloaded {
   path: string;
@@ -25,7 +25,7 @@ export async function downloadAudio(url: string, dest: string, opts: DownloadOpt
   const maxBytes = opts.maxBytes ?? 1024 ** 3;
   let res;
   try {
-    res = await safeGet(url, { timeoutMs: 30_000, ...opts });
+    res = await safeGetPreferHttps(url, { timeoutMs: 30_000, ...opts });
   } catch (e) {
     if (e instanceof UserError) throw e;
     throw new UserError(`Download failed: could not reach ${host} (${(e as Error).message}). The host may block automated downloads; no other route was tried.`);

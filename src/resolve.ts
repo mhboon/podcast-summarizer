@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { UserError } from './errors';
-import { readText, safeGet, type GetOptions } from './net';
+import { readText, safeGetPreferHttps, type GetOptions } from './net';
 
 export interface Episode {
   title: string;
@@ -155,7 +155,7 @@ export async function fetchText(url: string, fetchImpl?: typeof fetch, opts: Get
   }
   let res;
   try {
-    res = await safeGet(url, { timeoutMs: 60_000, headers: { 'accept-encoding': 'gzip, deflate, br' }, ...opts });
+    res = await safeGetPreferHttps(url, { timeoutMs: 60_000, headers: { 'accept-encoding': 'gzip, deflate, br' }, ...opts });
   } catch (e) {
     if (e instanceof UserError) throw e;
     throw new UserError(`Could not reach ${host}: ${(e as Error).message}`);

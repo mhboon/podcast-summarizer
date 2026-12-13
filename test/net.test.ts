@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { isPublicAddress, safeGet } from '../src/net';
+import { isPublicAddress, safeGet, safeGetPreferHttps } from '../src/net';
 
 test('public addresses are allowed', () => {
   for (const ip of ['8.8.8.8', '1.1.1.1', '93.184.216.34', '2606:4700:4700::1111', '::ffff:8.8.8.8', '::ffff:808:808']) assert.equal(isPublicAddress(ip), true, ip);
@@ -65,4 +65,22 @@ test('too many redirects stop with a clear error', async () => {
   } finally {
     server.close();
   }
+});
+
+test('an http URL falls back to http when the host does not speak https', async () => {
+  const server = createServer((_req, res) => void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok'));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const res = await safeGetPreferHttps(`http://127.0.0.1:${port}/`, { allowPrivate: true });
+    assert.equal(res.status, 200);
+    assert.equal(res.finalUrl.protocol, 'http:');
+    res.body.resume();
+  } finally {
+    server.close();
+  }
+});
+
+test('a guard refusal is final: no http retry for a private address', async () => {
+  await assert.rejects(safeGetPreferHttps('http://169.254.169.254/'), /private or reserved address/);
 });

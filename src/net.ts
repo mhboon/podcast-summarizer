@@ -132,6 +132,31 @@ export async function safeGet(url: string, opts: GetOptions = {}): Promise<GetRe
   throw new UserError(`Too many redirects from ${new URL(url).host}.`);
 }
 
+/**
+ * Like safeGet, but an `http:` URL is tried as `https:` first (many feeds still list http enclosures).
+ * Only a connection or TLS failure falls back to the original http URL; an HTTP error status from the
+ * https server is final, and the fallback goes through the same address checks. Never used for delivery to users.
+ */
+export async function safeGetPreferHttps(url: string, opts: GetOptions = {}): Promise<GetResponse> {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return safeGet(url, opts);
+  }
+  if (u.protocol !== 'http:') return safeGet(url, opts);
+  const upgraded = new URL(url);
+  upgraded.protocol = 'https:';
+  if (upgraded.port === '80') upgraded.port = '';
+  try {
+    return await safeGet(upgraded.href, opts);
+  } catch (e) {
+    // A refusal by the guard is final: do not try again over http.
+    if (e instanceof UserError) throw e;
+    return safeGet(url, opts);
+  }
+}
+
 /** Reads a text response, decoding gzip/deflate/br, and stops with an error past `maxBytes`. */
 export async function readText(res: GetResponse, maxBytes = 10 * 1024 * 1024): Promise<string> {
   let stream: Readable = res.body;
