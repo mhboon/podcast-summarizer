@@ -28,20 +28,34 @@ Items marked **[verify]** rest on documentation I could not confirm, or on a num
 
 Nothing in this design needs Fargate or EC2.
 
-## Engine decision: Transcribe by default, a spike before building
+## Engine decision: Transcribe by default
 
 Reasons for Amazon Transcribe as the default:
 - It is the top rung: no code or capacity to run.
 - It offers speaker diarization. This addresses the trial's weakest result, where the summary credited hosts' statements to Merks because the whisper transcript had no speaker labels. Transcribe labels up to 30 speakers (`spk_0`…). Batch jobs accept files up to 8 h or 2 GB, so the 170 MB episode is fine.
 - Dutch (`nl-NL`) is supported for batch. Custom vocabulary is supported, with a 51,200-byte size limit, and the club glossary is far below that.
 
-Open points, which is why this is a spike and not a decision:
-- **[verify]** that diarization works for `nl-NL`. The language table does not say, and the diarization page lists no per-language limits.
-- **[verify]** Dutch accuracy on names and football vocabulary. The `small` whisper model needed 11 glossary corrections and 57 passages were flagged unclear.
-- **[verify]** price. The pricing API was not reachable from this session (no credentials). Earlier estimates from memory (~$0.024 per audio minute) are not confirmed. Check the Transcribe pricing page before relying on any figure.
-- Custom language models are not available for Dutch, so only vocabulary and the post-hoc glossary correction apply.
+## Spike result (2026-12-13, ZAP episode, eu-west-1, `nl-NL`, speaker labels + custom vocabulary)
 
-**Spike (needs your approval, small, one episode):** run the ZAP episode through Transcribe with diarization and a custom vocabulary built from `trial/glossary.json`. Compare it with `runs/2026-12-12-zap/` on the same checks: names, Merks Q&A attribution, unclear passages. If it is not better, switch the default to the Lambda-container faster-whisper engine. The `TranscriptionEngine` interface already allows this.
+Run once on the 1h56m episode. Output is in `runs/2026-12-12-zap-transcribe/` (gitignored). All AWS resources were deleted afterwards.
+
+| | faster-whisper `small` (laptop) | Amazon Transcribe |
+|---|---|---|
+| Runtime | 30.5 min | ~13 min (job time, including queue) |
+| Speaker labels | none | yes, 6 speakers; Merks's voice is one label (47 min) |
+| Misattributed spots from the trial ("Hubner" remark 00:20:51, "kavels" 01:43:23) | credited to Merks | both labelled as host speakers, correct |
+| Names (Buijs, Mathijsen, Hubner, Merks) | needed 11 glossary fixes | mostly right with the vocabulary |
+| Names missed | | Gbemou, Jiry ("Jery"), show name ("De Sitter Allein Podcast"); Poldervaart appears in neither |
+| Price | free (own CPU) | **$0.0001 per audio second = $0.36 per hour = ~$0.69 for this episode** |
+
+- Diarization **does** work for Dutch (the earlier **[verify]** is resolved).
+- The price is from the AWS Price List API, flat for batch in eu-west-1, effective 2026-11-01. The price list has no separate speaker-label line. Confirm on the first bill.
+- Vocabulary files reject characters such as `ş` and `ı` (`Işıtan` failed). Names must be folded to supported characters, and the glossary correction pass still handles the rest.
+- Limits that still matter: max 7 speaker labels were requested, more speakers than that merge; Custom language models are not available for Dutch.
+- Accuracy was checked on names and on the two known misattributions only. A full side-by-side read of both transcripts is still needed before declaring Transcribe better overall.
+- Summarizing cost (Bedrock tokens) is not yet measured.
+
+**Decision:** Transcribe is the default engine, behind the existing interface. The labelled transcript removes the trial's main weakness. faster-whisper on Lambda stays as the documented alternative.
 
 ### faster-whisper on Lambda (the alternative)
 The local worker already splits the audio at silences into ~10 min chunks that are independent. A Step Functions Map state can run one Lambda per chunk (container image, up to 10 GB memory, up to 10,240 MB `/tmp`). At the laptop's 0.26× realtime a chunk takes ~2.6 min, so Lambda has headroom in principle, but Lambda's CPU allocation differs from the trial machine. **[verify]** by measuring. Cost: no per-minute fee, only Lambda time and the image storage. It would still have no diarization.
@@ -124,7 +138,6 @@ Deployment would follow tasklister's GitHub OIDC workflow. Nothing is deployed w
 
 ## Decisions I need from you
 
-1. May I run the Transcribe spike on the ZAP episode (a few minutes of Transcribe time on your AWS account, nothing deployed)? If not, I'll build the Lambda-container whisper engine first.
-2. Which MCP clients must work: Claude (web/desktop connectors), Claude Code, both? This decides how the Cognito and DCR risk is handled.
-3. Audio retention: 30 days, or something else?
-4. Include a `refresh` option on `summarize_podcast`?
+1. Which MCP clients must work: Claude (web/desktop connectors), Claude Code, both? This decides how the Cognito and DCR risk is handled.
+2. Audio retention: 30 days, or something else?
+3. Include a `refresh` option on `summarize_podcast`?
