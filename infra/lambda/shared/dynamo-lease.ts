@@ -24,7 +24,15 @@ export function dynamoLeaseStore(db: Pick<DynamoDBDocumentClient, 'send'>, table
             UpdateExpression: 'SET #s = :running, #o = :owner, leaseUntil = :lease, expiresAt = if_not_exists(expiresAt, :cleanup)',
             ConditionExpression: free,
             ExpressionAttributeNames: { '#s': 'status', '#o': 'owner' },
-            ExpressionAttributeValues: { ':running': 'running', ':failed': 'failed', ':done': 'done', ':owner': owner, ':now': nowSec, ':lease': leaseUntil, ':cleanup': leaseUntil + CLAIM_GRACE_SECONDS },
+            // DynamoDB refuses a value the expressions do not use, so :failed and :done are sent only when the condition has them.
+            ExpressionAttributeValues: {
+              ':running': 'running',
+              ':owner': owner,
+              ':now': nowSec,
+              ':lease': leaseUntil,
+              ':cleanup': leaseUntil + CLAIM_GRACE_SECONDS,
+              ...(refresh ? {} : { ':failed': 'failed', ':done': 'done' }),
+            },
           })
         );
         return true;
