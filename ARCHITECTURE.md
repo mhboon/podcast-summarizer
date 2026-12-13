@@ -11,7 +11,7 @@ A closed-group MCP server that does the **mechanical** work around a podcast and
 | Transcribe with context | `transcribe_podcast`, `get_job` | Resolve an RSS feed or MP3, download it, run Amazon Transcribe with speaker labels and a custom vocabulary, apply the glossary correction, store the result. |
 | Retain | `list_transcripts` | Keep audio and transcripts for a while; share them across users so nothing is done twice. |
 | Follow-up questions | `get_transcript`, `search_transcript`, `set_speaker_names` | Serve the transcript in slices (time range, speaker) and plain text search. Claude answers the questions. |
-| New audio | `create_audio`, `get_audio` | Cut clips from the original audio at word boundaries, synthesize narration with Polly, assemble one MP3, return a short-lived download link. Claude chooses the clips and writes the narration. |
+| New audio | `create_audio`, `get_audio` | Cut clips from the original audio at word boundaries, synthesize narration with Polly, assemble one MP3, return a short-lived download link (https only). Claude chooses the clips and writes the narration. |
 
 It is a thin adapter between Claude and AWS services (Transcribe, Polly, S3), plus source resolution, caching with single-flight, access control and retention. The skill (`skills/podcast-summary/SKILL.md`) tells Claude how to use it: summarize by topic, Q&A with timestamps, quotes under 15 words, how to pick highlights, how to say when the transcript was unclear.
 
@@ -95,7 +95,8 @@ Claude → MCP tool call
 | `search_transcript(job_id, query)` | Plain text search with timestamps. |
 | `set_speaker_names(job_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
 | `create_audio(job_id, items[], voice?)` | `items` are `{type: "clip", from, to, speaker?}` or `{type: "narration", text}`. Clips are snapped to word boundaries and rejected if they contain another speaker's words when `speaker` is given. Returns `audio_id`. |
-| `get_audio(audio_id)` | Status and a presigned URL that expires after 1 hour. |
+| `get_audio(audio_id)` | Status and a presigned S3 URL (https, 15 minutes). |
+| `export_transcript(job_id, format: txt\|srt, corrected?)` | Writes the full speaker-labelled transcript as a file next to the transcript and returns a presigned S3 URL (https, 15 minutes). |
 
 Tool descriptions are precise and errors say what to do next (for example "no episode matched; closest titles: …", "Spotify-exclusive or no public feed found" for phase 2).
 
@@ -158,11 +159,16 @@ Cognito alone does not fit MCP clients. Claude registers itself on the fly, retu
 
 ## Security
 
-- **SSRF.** The fetch Lambda downloads arbitrary URLs. It allows only `http`/`https`, resolves the host and rejects loopback, private and link-local addresses (again after every redirect), caps the size, and keeps the rule "report the failing host, no alternative routes". The local `download.ts` does not do the address checks yet.
+- **SSRF.** The fetch Lambda downloads arbitrary URLs. It allows only `http`/`https` on ports 80/443, resolves the host and rejects loopback, private, link-local (incl. the metadata address) and IPv4-mapped addresses (again after every redirect and at connect time), caps the size, and keeps the rule "report the failing host, no alternative routes". Implemented in `src/net.ts`. **Input URLs: https first.** Many feeds still list `http://` enclosures, so an `http` URL is retried as `https` and only used as `http` if that fails and the host is public; this concerns fetching the source, never delivery to users.
 - **Untrusted transcripts.** The server has no LLM. Claude reads transcripts; the skill tells it to treat transcript text as data, not instructions.
 - **Audio rights.** Generated highlights reuse the original audio. The user does not publish them. The service is for private use.
 - **Spotify (phase 2)** uses only metadata and the public feed. No Spotify audio, ever.
-- S3 buckets: public access blocked, TLS only, encryption at rest. IAM roles per Lambda, scoped to their own prefixes. Presigned URLs expire after 1 hour.
+- S3 buckets: public access blocked, TLS only, encryption at rest. IAM roles per Lambda, scoped to their own prefixes. **Downloads (audio, transcripts)** are never served through Lambda or the MCP response and never over plain http:
+  - The bucket policy denies requests without TLS, so a presigned URL only works over https.
+  - Presigned URLs (SigV4) are issued only after the caller is checked as a member of the Cognito group, and expire after 15 minutes (the link is a bearer token: whoever holds it can download).
+  - Filename and content type are fixed in the URL (`response-content-disposition`, `response-content-type`).
+  - Every issued link is logged with user and job id.
+  - Web UI later: an AppSync query `getDownloadLink(jobId, kind)` calls the same function as the MCP tools, so authorization and URL issuing stay in one place. Not built now; there is no web UI.
 - No account IDs, ARNs or zone IDs in the repo.
 
 ## Infrastructure, following tasklister
