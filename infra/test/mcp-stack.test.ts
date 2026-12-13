@@ -4,6 +4,7 @@ import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
 import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
+import { PodcastSummarizerPipelineStack } from '../lib/pipeline-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
 
@@ -14,7 +15,8 @@ function synth() {
   tagApp(app);
   const auth = new PodcastSummarizerAuthStack(app, stackName('Auth'), { env, mcpDomain: 'podcast.example.org' });
   const storage = new PodcastSummarizerStorageStack(app, stackName('Storage'), { env });
-  const stack = new PodcastSummarizerMcpStack(app, stackName('Mcp'), { env, auth, storage, hostedZoneId: 'ZTESTZONE', zoneName: 'example.org', mcpDomain: 'podcast.example.org' });
+  const pipeline = new PodcastSummarizerPipelineStack(app, stackName('Pipeline'), { env, storage });
+  const stack = new PodcastSummarizerMcpStack(app, stackName('Mcp'), { env, auth, storage, pipeline, hostedZoneId: 'ZTESTZONE', zoneName: 'example.org', mcpDomain: 'podcast.example.org' });
   return Template.fromStack(stack);
 }
 
@@ -25,7 +27,7 @@ test('one Lambda with the settings it needs, and no secret in its environment', 
   t.hasResourceProperties('AWS::Lambda::Function', {
     Runtime: 'nodejs22.x',
     Timeout: 25,
-    Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
+    Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', STATE_MACHINE_ARN: Match.anyValue(), JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
   });
   const fn = Object.values(t.findResources('AWS::Lambda::Function')).find((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { Environment: { Variables: Record<string, unknown> } } };
   const keys = Object.keys(fn.Properties.Environment.Variables).filter((k) => !k.startsWith('AWS_'));
@@ -45,7 +47,7 @@ test('the signing secret is generated, not written in the template', () => {
   synth().hasResourceProperties('AWS::SecretsManager::Secret', { GenerateSecretString: Match.objectLike({ PasswordLength: 64 }) });
 });
 
-test('the Lambda may only read jobs, read and update artifacts, read transcripts, and look up users', () => {
+test('the Lambda may read jobs and create or update them, read and update artifacts, read transcripts, start the workflow, and look up users', () => {
   const t = synth();
   const policies = Object.values(t.findResources('AWS::IAM::Policy')) as { Properties: { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }[];
   const statements = policies.flatMap((p) => p.Properties.PolicyDocument.Statement);
@@ -53,12 +55,22 @@ test('the Lambda may only read jobs, read and update artifacts, read transcripts
   // nothing can write to or delete from the bucket, delete anything in the tables, or touch Cognito beyond one lookup
   for (const a of actions) {
     assert.ok(!/^s3:(Put|Delete)/.test(a), a);
-    assert.ok(!/DeleteItem|BatchWriteItem|PutItem|DeleteTable/.test(a), a);
+    assert.ok(!/DeleteItem|BatchWriteItem|DeleteTable/.test(a), a);
     assert.ok(!a.startsWith('cognito-idp:') || a === 'cognito-idp:AdminGetUser', a);
     assert.notEqual(a, '*');
   }
   assert.ok(actions.includes('cognito-idp:AdminGetUser'));
   assert.ok(actions.includes('dynamodb:UpdateItem'), 'speaker names can be saved');
+  // creating items is for jobs only: never in the shared artifacts table
+  const puts = statements.filter((s) => [s.Action].flat().includes('dynamodb:PutItem'));
+  assert.ok(puts.length >= 1, 'jobs can be created');
+  for (const s of puts) {
+    assert.ok(JSON.stringify(s.Resource).includes('JobsTable'), 'PutItem is on the jobs table');
+    assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
+  }
+  // the only Step Functions right is to start our own workflow
+  const sfnActions = actions.filter((a) => a.startsWith('states:'));
+  assert.deepEqual([...new Set(sfnActions)], ['states:StartExecution']);
   const s3Resources = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))).map((s) => s.Resource));
   assert.ok(s3Resources.includes('/transcripts/*'), 'bucket reads are limited to the transcripts prefix');
 });

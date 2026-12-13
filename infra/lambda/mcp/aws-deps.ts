@@ -1,6 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { Transcript } from '../../../src/types';
 import type { JobItem, TranscriptArtifact } from '../shared/model';
 import { PREFIX } from '../shared/retention';
@@ -21,6 +22,7 @@ export function awsDeps(): Deps {
   const jobs = env('JOBS_TABLE');
   const artifacts = env('ARTIFACTS_TABLE');
   const bucket = env('DATA_BUCKET');
+  const sfn = new SFNClient({});
 
   return {
     async getJob(jobId) {
@@ -47,6 +49,31 @@ export function awsDeps(): Deps {
       const r = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: s3Key }));
       if ((r.ContentLength ?? 0) > MAX_TRANSCRIPT_BYTES) throw new Error('Transcript is too large to load');
       return JSON.parse((await r.Body!.transformToString('utf8'))) as Transcript;
+    },
+    async listActiveJobs(userId) {
+      const r = await db.send(
+        new QueryCommand({ TableName: jobs, IndexName: 'byUser', KeyConditionExpression: 'userId = :u', ExpressionAttributeValues: { ':u': userId }, ScanIndexForward: false, Limit: 25 })
+      );
+      const now = Math.floor(Date.now() / 1000);
+      return ((r.Items ?? []) as JobItem[]).filter((j) => isLive(j, now) && ['queued', 'downloading', 'transcribing'].includes(j.status));
+    },
+    async createJob(job) {
+      await db.send(new PutCommand({ TableName: jobs, Item: job, ConditionExpression: 'attribute_not_exists(jobId)' }));
+    },
+    async startWorkflow(input) {
+      await sfn.send(new StartExecutionCommand({ stateMachineArn: env('STATE_MACHINE_ARN'), name: input.jobId, input: JSON.stringify(input) }));
+    },
+    async markJobFailed(jobId, message) {
+      await db.send(
+        new UpdateCommand({
+          TableName: jobs,
+          Key: { jobId },
+          UpdateExpression: 'SET #s = :failed, #e = :msg',
+          ConditionExpression: 'attribute_exists(jobId)',
+          ExpressionAttributeNames: { '#s': 'status', '#e': 'error' },
+          ExpressionAttributeValues: { ':failed': 'failed', ':msg': message },
+        })
+      );
     },
     async saveSpeakerNames(id, names) {
       await db.send(
