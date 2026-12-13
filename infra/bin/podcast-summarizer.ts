@@ -3,6 +3,7 @@ import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { readDomainConfig } from '../lib/config';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 
 const app = new cdk.App();
@@ -20,3 +21,7 @@ export const domain = readDomainConfig({ env: process.env, context: (k) => app.n
 const authName = stackName('Auth');
 assertOwnStackName(authName);
 new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain });
+
+const storageName = stackName('Storage');
+assertOwnStackName(storageName);
+new PodcastSummarizerStorageStack(app, storageName, { env });
