@@ -25,6 +25,8 @@ It is a thin adapter between Claude and AWS services (Transcribe, Polly, S3), pl
 | Source audio retention | 30 days. |
 | Transcripts and generated audio retention | 90 days. |
 | `refresh` option | Yes: `transcribe_podcast(refresh: true)` bypasses the cache. |
+| Speaker names | Shared by the group: `set_speaker_names` is stored with the shared transcript. Small group, so a wrong label is easy to correct. |
+| Cost visibility | Every job and every generated audio records what the run cost, as metadata (see Cost per run). |
 
 ## Component choices, by preference order
 
@@ -86,8 +88,9 @@ Claude → MCP tool call
 | Tool | Purpose |
 |---|---|
 | `transcribe_podcast(source_url, episode?, language?, vocabulary?, refresh?)` | Start or attach to a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. |
-| `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, and metadata. |
-| `list_transcripts(query?)` | What already exists in the shared cache. |
+| `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, metadata, and the **cost of this run**. |
+| `list_transcripts(query?)` | What already exists in the shared cache, with the total spent on each episode. |
+| `get_usage(since?, until?)` | Costs summed per service and per user over a period. |
 | `get_transcript(job_id, from?, to?, speaker?, corrected?)` | Timestamped, speaker-labelled text in slices, with low-confidence passages flagged. |
 | `search_transcript(job_id, query)` | Plain text search with timestamps. |
 | `set_speaker_names(job_id, names)` | Store `spk_3 → Martijn Merks` etc. for later calls. |
@@ -95,6 +98,34 @@ Claude → MCP tool call
 | `get_audio(audio_id)` | Status and a presigned URL that expires after 1 hour. |
 
 Tool descriptions are precise and errors say what to do next (for example "no episode matched; closest titles: …", "Spotify-exclusive or no public feed found" for phase 2).
+
+## Cost per run
+
+Every job, and every generated audio, carries a `cost` record in its metadata (DynamoDB `Jobs` item, also returned by `get_job` and `get_audio`):
+
+```json
+{
+  "estimate": true,
+  "currency": "USD",
+  "priceTable": "2026-11-01",
+  "cacheHit": false,
+  "lines": [
+    { "service": "transcribe",     "unit": "audio second",     "quantity": 6940, "unitUsd": 0.0001,    "usd": 0.694 },
+    { "service": "polly-neural",   "unit": "character",        "quantity": 1700, "unitUsd": 0.000016,  "usd": 0.027 },
+    { "service": "lambda",         "unit": "GB-second",        "quantity": 410,  "unitUsd": 0.0000166667, "usd": 0.007 },
+    { "service": "step-functions", "unit": "state transition", "quantity": 14,   "unitUsd": 0.000025,  "usd": 0.000 }
+  ],
+  "totalUsd": 0.728,
+  "savedUsd": 0
+}
+```
+
+- **Quantities are measured**, not guessed: audio seconds from the Transcribe job, Polly characters counted before the call, Lambda duration × configured memory from each invocation, state transitions from the workflow definition.
+- **Prices are a versioned table in code** (`src/costs/prices.ts`) with an effective date, filled from the AWS Price List API by a script, never fetched at runtime. The record stores which table it used, so old runs stay explainable when prices change.
+- **It is an estimate.** AWS bills cannot be attributed to a single run. Small items (S3 requests and storage, DynamoDB, HTTP API requests) are not metered per run and are excluded; the record says so.
+- **A cache hit costs 0** and records `cacheHit: true` and `savedUsd`, the cost the user would have caused without the cache. The user who first caused shared work carries its cost.
+- **Reconciliation:** all stacks carry the tag `app=podcast-summarizer`, activated as a cost allocation tag, so the real monthly bill for the app can be compared with the sum of the estimates. **[verify]** after the first bill.
+- `get_usage` sums these records per service and per user for a period.
 
 ## Shared cache and retention
 
@@ -178,6 +209,5 @@ As in tasklister, with SHA-pinned actions:
 ## Open points
 
 - Whether the local summarize/verify/ask code is deleted or kept as trial tooling.
-- Whether `set_speaker_names` should be shared by the group or kept per user; the draft stores it with the shared transcript, which risks one user's wrong label affecting others.
 - ffmpeg size in a Lambda layer **[verify]**; fall back to a container image if it does not fit.
 - Polly voice availability in eu-west-1 was confirmed for Laura (neural, `nl-NL`).
