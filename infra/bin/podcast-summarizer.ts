@@ -5,6 +5,7 @@ import { readDomainConfig } from '../lib/config';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
 import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
 import { PodcastSummarizerPipelineStack } from '../lib/pipeline-stack';
+import { PodcastSummarizerGithubOidcStack } from '../lib/github-oidc-stack';
 import { PodcastSummarizerStorageStack } from '../lib/storage-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 
@@ -37,4 +38,18 @@ if (domain) {
   const mcpName = stackName('Mcp');
   assertOwnStackName(mcpName);
   new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, pipeline, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
+}
+
+// One-time manual bootstrap only (never deployed by CI); see lib/github-oidc-stack.ts.
+const githubRepo = app.node.tryGetContext('githubRepo');
+if (githubRepo) {
+  const oidcName = stackName('GithubOidc');
+  assertOwnStackName(oidcName);
+  const optionalString = (v: unknown) => (v === undefined || v === '' ? undefined : String(v));
+  new PodcastSummarizerGithubOidcStack(app, oidcName, {
+    env,
+    githubRepo: String(githubRepo),
+    githubOwnerId: optionalString(app.node.tryGetContext('githubOwnerId')),
+    githubRepoId: optionalString(app.node.tryGetContext('githubRepoId')),
+  });
 }
