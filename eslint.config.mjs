@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['node_modules/**', 'runs/**', 'worker/.venv/**', 'infra/cdk.out/**'] },
+  { ignores: ['node_modules/**', 'runs/**', 'worker/.venv/**', 'infra/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
 );

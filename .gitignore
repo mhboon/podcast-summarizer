@@ -8,3 +8,7 @@ worker/.venv/
 __pycache__/
 cdk.out/
 *.mp3
+
+# CDK
+infra/cdk.out/
+infra/cdk-outputs*.json
