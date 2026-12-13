@@ -65,11 +65,18 @@ jobs:
           MCP_DOMAIN: ${{ vars.MCP_DOMAIN }}
         run: npx cdk deploy PodcastSummarizerMcpStack --require-approval never
 
+      # A new domain needs a moment before DNS and the certificate answer everywhere, and curl does not
+      # retry a certificate error, so wait in a loop (up to 10 minutes).
       - name: Smoke test
         env:
           MCP_DOMAIN: ${{ vars.MCP_DOMAIN }}
         run: |
-          set -e
-          curl -fsS --retry 6 --retry-delay 10 --retry-all-errors "https://${MCP_DOMAIN}/.well-known/oauth-authorization-server" | grep -q authorization_endpoint
-          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "https://${MCP_DOMAIN}/mcp")
+          meta=""
+          for i in $(seq 1 60); do
+            meta=$(curl -sS --max-time 10 "https://${MCP_DOMAIN}/.well-known/oauth-authorization-server" 2>/dev/null || true)
+            echo "$meta" | grep -q authorization_endpoint && break
+            echo "waiting for https://${MCP_DOMAIN} ($i)"; sleep 10
+          done
+          echo "$meta" | grep -q authorization_endpoint || { echo "::error::sign-in metadata did not answer"; exit 1; }
+          code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' "https://${MCP_DOMAIN}/mcp")
           [ "$code" = "401" ] || { echo "::error::/mcp without a token must answer 401, got $code"; exit 1; }
