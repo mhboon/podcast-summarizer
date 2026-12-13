@@ -20,7 +20,7 @@ function env(name: string): string {
 
 const MAX_SOURCE_BYTES = 450 * 1024 * 1024;
 
-function awsAudioIO(): AudioIO {
+export function awsAudioIO(): AudioIO {
   const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
   const s3 = new S3Client({});
   const polly = new PollyClient({});
