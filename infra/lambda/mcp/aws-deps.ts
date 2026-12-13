@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from 
 import type { Transcript } from '../../../src/types';
 import type { JobItem, TranscriptArtifact } from '../shared/model';
 import { PREFIX } from '../shared/retention';
+import { isLive } from '../shared/single-flight';
 import type { Deps } from './deps';
 
 function env(name: string): string {
@@ -24,18 +25,21 @@ export function awsDeps(): Deps {
   return {
     async getJob(jobId) {
       const r = await db.send(new GetCommand({ TableName: jobs, Key: { jobId } }));
-      return (r.Item as JobItem | undefined) ?? null;
+      // DynamoDB deletes expired items lazily (up to days later): an expired job is gone.
+      const job = r.Item as JobItem | undefined;
+      return isLive(job, Math.floor(Date.now() / 1000)) ? job! : null;
     },
     async getTranscriptArtifact(id) {
       const r = await db.send(new GetCommand({ TableName: artifacts, Key: { artifactKey: id } }));
       const item = r.Item as TranscriptArtifact | undefined;
-      return item && item.kind === 'transcript' ? item : null;
+      return item && item.kind === 'transcript' && isLive(item, Math.floor(Date.now() / 1000)) ? item : null;
     },
     async listTranscripts(limit) {
       const r = await db.send(
         new QueryCommand({ TableName: artifacts, IndexName: 'byKind', KeyConditionExpression: 'kind = :k', ExpressionAttributeValues: { ':k': 'transcript' }, ScanIndexForward: false, Limit: limit })
       );
-      return (r.Items ?? []) as TranscriptArtifact[];
+      const now = Math.floor(Date.now() / 1000);
+      return ((r.Items ?? []) as TranscriptArtifact[]).filter((i) => isLive(i, now));
     },
     async loadTranscript(s3Key) {
       // Only ever read what this app wrote as a transcript.
