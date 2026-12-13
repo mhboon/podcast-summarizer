@@ -1,7 +1,14 @@
+import { randomUUID } from 'node:crypto';
+import { UserError } from '../../../src/errors';
+import { isPublicAddress } from '../../../src/net';
 import { formatTranscript, parseStamp, stamp, type Segment } from '../../../src/types';
+import { normalizeSourceUrl } from '../shared/cache-keys';
+import { expiresAt } from '../shared/retention';
+import { canonicalLanguage } from '../shared/transcribe-params';
 import type { JobItem, TranscriptArtifact } from '../shared/model';
 import type { Ctx } from './auth';
 import type { Deps } from './deps';
+import { isIP } from 'node:net';
 import type { ToolDef, ToolResult } from './protocol';
 
 /** An error the person can act on. Anything else is hidden behind a generic message. */
@@ -13,6 +20,21 @@ const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false 
 const WRITE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 export const TOOLS: ToolDef[] = [
+  {
+    name: 'transcribe_podcast',
+    description:
+      'Starts transcribing a podcast episode with speaker labels, and returns a job_id; use get_job to follow it (a two-hour episode takes about 15 minutes). Give an RSS feed URL (the latest episode, or the one named in episode) or a direct audio URL. Spotify links are not supported. If the same episode was transcribed before, the existing transcript is reused at no cost, so it is fine to ask again. Amazon Transcribe costs about $0.36 per hour of audio; get_job shows the real cost afterwards.',
+    inputSchema: obj(
+      {
+        source_url: str('RSS feed URL or direct audio URL (http or https)'),
+        episode: str('For a feed: "latest" (default), a title or part of it, or a date YYYY-MM-DD. Ignored for a direct audio URL.'),
+        language: str('Spoken language: nl, en, de, fr, es, it, pt, a full code such as en-GB, or auto (default) to detect it'),
+        refresh: { type: 'boolean', description: 'Transcribe again even if a transcript exists. Costs the full price again; only use when the existing one is wrong.' },
+      },
+      ['source_url']
+    ),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  },
   {
     name: 'get_job',
     description: 'Status of one of your transcription jobs: queued, downloading, transcribing, ready or failed, with progress, an error that says what to do, and what the run cost. When ready it gives the transcript_id the other tools need.',
@@ -62,6 +84,10 @@ const LOW_CONFIDENCE = 0.7;
 const LABEL = /^spk_\d{1,3}$/;
 const MAX_NAMES = 20;
 const MAX_NAME_LENGTH = 60;
+/** Running transcriptions per person. Each costs real money, so a runaway client cannot start dozens. */
+export const MAX_ACTIVE_JOBS = 3;
+const MAX_URL_LENGTH = 2000;
+const MAX_EPISODE_LENGTH = 200;
 
 function requireString(args: Record<string, unknown>, key: string): string {
   const v = args[key];
@@ -86,6 +112,23 @@ export function parseTime(raw: string, field: string): number {
 export function cleanSpeakerName(v: string): string {
   const spaced = v.replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ');
   return [...spaced].filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127 && c !== '<' && c !== '>').join('').trim().slice(0, MAX_NAME_LENGTH);
+}
+
+/** Checks what can be checked now. The workflow checks again at every fetch, including where a name resolves to. */
+export function checkSourceUrl(raw: string): URL {
+  if (raw.length > MAX_URL_LENGTH) throw new ToolError('That URL is too long.');
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new ToolError('source_url must be a web address such as https://example.org/feed.xml.');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new ToolError('Only http and https addresses are supported.');
+  if (u.username || u.password) throw new ToolError('Addresses with a username or password are not supported.');
+  if (/(^|\.)spotify\.com$/i.test(u.hostname)) throw new ToolError('Spotify links are not supported: Spotify audio is protected. Give the podcast\'s RSS feed or a direct audio URL instead.');
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if ((isIP(host) && !isPublicAddress(host)) || host.toLowerCase() === 'localhost') throw new ToolError('That address is not a public web server.');
+  return u;
 }
 
 function describeJob(j: JobItem) {
@@ -134,6 +177,30 @@ const flag = (s: Segment) => (s.confidence !== undefined && s.confidence < LOW_C
 export async function runTool(ctx: Ctx, name: string, args: Record<string, unknown>, deps: Deps): Promise<ToolResult> {
   try {
     switch (name) {
+      case 'transcribe_podcast': {
+        const url = checkSourceUrl(requireString(args, 'source_url'));
+        const episode = optionalString(args, 'episode');
+        if (episode && episode.length > MAX_EPISODE_LENGTH) throw new ToolError('episode is too long.');
+        const language = canonicalLanguage(optionalString(args, 'language')); // a UserError says what is supported
+        const refresh = args.refresh === true;
+
+        const active = await deps.listActiveJobs(ctx.userId);
+        // The same request again gives the same job, not a second one.
+        const same = active.find((j) => normalizeSourceUrl(j.sourceUrl) === normalizeSourceUrl(url.href) && (j.episode ?? '') === (episode ?? '') && canonicalLanguage(j.language) === language);
+        if (same) return ok({ job_id: same.jobId, status: same.status, note: 'You already have this transcription running; follow it with get_job.' });
+        if (active.length >= MAX_ACTIVE_JOBS) throw new ToolError(`You already have ${active.length} transcriptions running (the limit is ${MAX_ACTIVE_JOBS}). Wait for one to finish; get_job shows their progress.`);
+
+        const jobId = randomUUID();
+        await deps.createJob({ jobId, userId: ctx.userId, createdAt: new Date().toISOString(), status: 'queued', sourceUrl: url.href, ...(episode ? { episode } : {}), language, expiresAt: expiresAt('job') });
+        try {
+          await deps.startWorkflow({ jobId, userId: ctx.userId, sourceUrl: url.href, ...(episode ? { episode } : {}), language, ...(refresh ? { refresh: true } : {}) });
+        } catch (e) {
+          // Do not leave a job that will never move.
+          await deps.markJobFailed(jobId, 'The transcription could not be started. Try again.').catch(() => undefined);
+          throw e;
+        }
+        return ok({ job_id: jobId, status: 'queued', note: 'Started. Follow it with get_job; when it is ready it gives the transcript_id.' });
+      }
       case 'get_job': {
         const job = await deps.getJob(requireString(args, 'job_id'));
         // Jobs are private to the person who started them; say the same thing for "not yours" and "not there".
@@ -207,7 +274,7 @@ export async function runTool(ctx: Ctx, name: string, args: Record<string, unkno
         return fail('Unknown tool.');
     }
   } catch (e) {
-    if (e instanceof ToolError) return fail(e.message);
+    if (e instanceof ToolError || e instanceof UserError) return fail(e.message);
     // Not for the caller: no internals in the answer. The name and message go to the log.
     console.error('tool failed', name, e instanceof Error ? `${e.name}: ${e.message}` : 'unknown error');
     return fail('Something went wrong on the server. Try again; if it keeps happening, tell the admin.');

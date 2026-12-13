@@ -87,11 +87,11 @@ Steps in the workflow: Resolve, Fetch, Claim (this job does the work, waits for 
 
 ## MCP tools (draft)
 
-Transcript tools take a `transcript_id` (from `get_job` or `list_transcripts`), not a `job_id`: transcripts are shared, so a member can use one that someone else already made. Jobs stay private to the person who started them; asking for another person's job gives the same answer as asking for a missing one. Implemented so far: `get_job`, `list_transcripts`, `get_transcript`, `search_transcript`, `set_speaker_names`.
+Transcript tools take a `transcript_id` (from `get_job` or `list_transcripts`), not a `job_id`: transcripts are shared, so a member can use one that someone else already made. Jobs stay private to the person who started them; asking for another person's job gives the same answer as asking for a missing one. Implemented so far: `transcribe_podcast`, `get_job`, `list_transcripts`, `get_transcript`, `search_transcript`, `set_speaker_names`.
 
 | Tool | Purpose |
 |---|---|
-| `transcribe_podcast(source_url, episode?, language?, vocabulary?, refresh?)` | Start or attach to a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. |
+| `transcribe_podcast(source_url, episode?, language?, refresh?)` | Start a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. The same running request gives the same job; at most 3 running per person; Spotify and private addresses are refused up front. Custom vocabulary is not supported yet. |
 | `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, metadata, and the **cost of this run**. |
 | `list_transcripts(query?)` | What already exists in the shared cache, with the total spent on each episode. |
 | `get_usage(since?, until?)` | Costs summed per service and per user over a period. |

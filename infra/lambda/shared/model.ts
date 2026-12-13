@@ -30,6 +30,9 @@ export interface JobItem {
   createdAt: string;
   status: JobStatus;
   sourceUrl: string;
+  /** What was asked for, to recognise the same request again. */
+  episode?: string;
+  language?: string;
   episodeTitle?: string;
   /** 0..1 */
   progress?: number;

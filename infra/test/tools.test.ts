@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type { Transcript } from '../../src/types';
 import type { Ctx } from '../lambda/mcp/auth';
 import type { Deps } from '../lambda/mcp/deps';
-import { cleanSpeakerName, parseTime, runTool, TOOLS } from '../lambda/mcp/tools';
+import { checkSourceUrl, cleanSpeakerName, MAX_ACTIVE_JOBS, parseTime, runTool, TOOLS } from '../lambda/mcp/tools';
+import type { WorkflowInput } from '../lambda/mcp/deps';
 import type { JobItem, TranscriptArtifact } from '../lambda/shared/model';
 
 const ME: Ctx = { userId: 'u-me', email: 'me@example.org' };
@@ -29,6 +30,9 @@ function fake(over: Partial<{ arts: TranscriptArtifact[]; jobs: JobItem[] }> = {
   const arts = new Map((over.arts ?? [ART]).map((a) => [a.artifactKey, { ...a }]));
   const jobs = new Map((over.jobs ?? [JOB]).map((j) => [j.jobId, j]));
   const saved: Record<string, string>[] = [];
+  const started: WorkflowInput[] = [];
+  const created: JobItem[] = [];
+  const failed: string[] = [];
   const deps: Deps = {
     getJob: async (id) => jobs.get(id) ?? null,
     getTranscriptArtifact: async (id) => arts.get(id) ?? null,
@@ -41,10 +45,120 @@ function fake(over: Partial<{ arts: TranscriptArtifact[]; jobs: JobItem[] }> = {
       saved.push(names);
       arts.get(id)!.speakerNames = names;
     },
+    listActiveJobs: async (userId) => [...jobs.values()].filter((j) => j.userId === userId && ['queued', 'downloading', 'transcribing'].includes(j.status)),
+    createJob: async (job) => {
+      created.push(job);
+      jobs.set(job.jobId, job);
+    },
+    startWorkflow: async (input) => void started.push(input),
+    markJobFailed: async (id) => void failed.push(id),
   };
-  return { deps, saved, arts };
+  return { deps, saved, arts, started, created, failed, jobs };
 }
 const text = (r: { content: { text: string }[] }) => r.content[0].text;
+
+const SRC = 'https://feeds.example.org/zap.xml';
+const runningJob = (over: Partial<JobItem> = {}): JobItem => ({ ...JOB, jobId: `run-${Math.random()}`, status: 'transcribing', sourceUrl: SRC, language: 'nl-NL', transcriptId: undefined, ...over });
+
+test('transcribe_podcast creates a job for the caller and starts the workflow with what was asked', async () => {
+  const w = fake({ jobs: [] });
+  const r = JSON.parse(text(await runTool(ME, 'transcribe_podcast', { source_url: SRC, episode: ' AD aan het woord ', language: 'nl' }, w.deps)));
+  assert.equal(r.status, 'queued');
+  assert.match(r.job_id, /^[0-9a-f-]{36}$/);
+  assert.equal(w.created.length, 1);
+  assert.deepEqual([w.created[0].userId, w.created[0].status, w.created[0].sourceUrl, w.created[0].episode, w.created[0].language], ['u-me', 'queued', SRC, 'AD aan het woord', 'nl-NL']);
+  assert.ok(w.created[0].expiresAt > Date.now() / 1000);
+  assert.equal(w.started[0].refresh, undefined);
+  assert.deepEqual(w.started, [{ jobId: r.job_id, userId: 'u-me', sourceUrl: SRC, episode: 'AD aan het woord', language: 'nl-NL' }]);
+  // the job id is the one the person can use with get_job
+  assert.equal(JSON.parse(text(await runTool(ME, 'get_job', { job_id: r.job_id }, w.deps))).status, 'queued');
+});
+
+test('transcribe_podcast: language defaults to auto, and refresh is passed on only when asked', async () => {
+  const w = fake({ jobs: [] });
+  await runTool(ME, 'transcribe_podcast', { source_url: SRC }, w.deps);
+  assert.equal(w.started[0].language, 'auto');
+  await runTool(OTHER, 'transcribe_podcast', { source_url: SRC, refresh: true }, w.deps);
+  assert.equal(w.started[1].refresh, true);
+  await runTool(OTHER, 'transcribe_podcast', { source_url: 'https://feeds.example.org/other.xml', refresh: 'yes' }, w.deps);
+  assert.equal(w.started[2].refresh, undefined, 'only a real true counts');
+});
+
+test('transcribe_podcast: asking again for the same running request gives the same job', async () => {
+  const running = runningJob({ jobId: 'running-1' });
+  const w = fake({ jobs: [running] });
+  for (const same of [{ source_url: SRC, language: 'nl' }, { source_url: 'http://FEEDS.example.org/zap.xml#x', language: 'nl-NL' }]) {
+    const r = JSON.parse(text(await runTool(ME, 'transcribe_podcast', same, w.deps)));
+    assert.equal(r.job_id, 'running-1');
+    assert.match(r.note, /already have this transcription running/);
+  }
+  assert.equal(w.created.length + w.started.length, 0);
+  // another episode of the same feed, another language, or another person is a different request
+  await runTool(ME, 'transcribe_podcast', { source_url: SRC, language: 'nl', episode: 'twee' }, w.deps);
+  await runTool(ME, 'transcribe_podcast', { source_url: SRC, language: 'en' }, w.deps);
+  await runTool(OTHER, 'transcribe_podcast', { source_url: SRC, language: 'nl' }, w.deps);
+  assert.equal(w.started.length, 3);
+});
+
+test('transcribe_podcast: a person can have at most three running, each costing real money', async () => {
+  assert.equal(MAX_ACTIVE_JOBS, 3);
+  const w = fake({ jobs: [1, 2, 3].map((i) => runningJob({ jobId: `r-${i}`, sourceUrl: `https://feeds.example.org/${i}.xml` })) });
+  const r = await runTool(ME, 'transcribe_podcast', { source_url: SRC }, w.deps);
+  assert.equal(r.isError, true);
+  assert.match(text(r), /already have 3 transcriptions running/);
+  assert.equal(w.started.length, 0);
+  // someone else is not held back by it, and finished jobs do not count
+  assert.equal((await runTool(OTHER, 'transcribe_podcast', { source_url: SRC }, w.deps)).isError, undefined);
+  const w2 = fake({ jobs: [1, 2, 3].map((i) => runningJob({ jobId: `r-${i}`, status: 'ready', sourceUrl: `https://feeds.example.org/${i}.xml` })) });
+  assert.equal((await runTool(ME, 'transcribe_podcast', { source_url: SRC }, w2.deps)).isError, undefined);
+});
+
+test('transcribe_podcast refuses addresses that cannot work or must not be fetched, and says why', async () => {
+  const w = fake({ jobs: [] });
+  const cases: [string, RegExp][] = [
+    ['not a url', /web address/],
+    ['file:///etc/passwd', /Only http and https/],
+    ['ftp://example.org/a.mp3', /Only http and https/],
+    ['https://user:pw@example.org/feed', /username or password/],
+    ['https://open.spotify.com/episode/abc', /Spotify links are not supported/],
+    ['https://spotify.com/x', /Spotify/],
+    ['http://169.254.169.254/latest/meta-data/', /not a public web server/],
+    ['http://127.0.0.1:8080/feed', /not a public web server/],
+    ['http://[::1]/feed', /not a public web server/],
+    ['http://localhost/feed', /not a public web server/],
+    ['https://example.org/' + 'a'.repeat(2100), /too long/],
+  ];
+  for (const [url, why] of cases) {
+    const r = await runTool(ME, 'transcribe_podcast', { source_url: url }, w.deps);
+    assert.equal(r.isError, true, url);
+    assert.match(text(r), why, url);
+  }
+  assert.equal(w.created.length + w.started.length, 0, 'nothing was started for any of them');
+  assert.doesNotThrow(() => checkSourceUrl('https://feeds.example.org/zap.xml'));
+  assert.doesNotThrow(() => checkSourceUrl('http://8.8.8.8/a.mp3'));
+});
+
+test('transcribe_podcast explains an unsupported language and a missing address', async () => {
+  const w = fake({ jobs: [] });
+  const lang = await runTool(ME, 'transcribe_podcast', { source_url: SRC, language: 'klingon' }, w.deps);
+  assert.equal(lang.isError, true);
+  assert.match(text(lang), /Language "klingon" is not supported. Use one of: auto, nl/);
+  assert.match(text(await runTool(ME, 'transcribe_podcast', {}, w.deps)), /source_url is required/);
+  assert.equal(w.created.length, 0);
+  const long = await runTool(ME, 'transcribe_podcast', { source_url: SRC, episode: 'x'.repeat(300) }, w.deps);
+  assert.match(text(long), /episode is too long/);
+});
+
+test('transcribe_podcast: if the workflow cannot be started, the job is marked failed and the caller is told, without internals', async () => {
+  const w = fake({ jobs: [] });
+  w.deps.startWorkflow = async () => {
+    throw new Error('AccessDenied: arn:aws:states:eu-west-1:123456789012:stateMachine:x');
+  };
+  const r = await runTool(ME, 'transcribe_podcast', { source_url: SRC }, w.deps);
+  assert.equal(r.isError, true);
+  assert.ok(!/arn:|AccessDenied|123456789012/.test(text(r)));
+  assert.deepEqual(w.failed, [w.created[0].jobId]);
+});
 
 test('every tool is well formed, read tools say so, and none deletes anything', () => {
   const names = TOOLS.map((t) => t.name);
@@ -59,6 +173,10 @@ test('every tool is well formed, read tools say so, and none deletes anything', 
     assert.equal((t.annotations as { destructiveHint?: boolean }).destructiveHint ?? false, false, t.name);
   }
   assert.deepEqual(TOOLS.filter((t) => (t.annotations as { readOnlyHint?: boolean }).readOnlyHint).map((t) => t.name).sort(), ['get_job', 'get_transcript', 'list_transcripts', 'search_transcript']);
+  const start = TOOLS.find((t) => t.name === 'transcribe_podcast')!;
+  assert.equal((start.annotations as { openWorldHint: boolean }).openWorldHint, true, 'it fetches outside addresses');
+  assert.match(start.description, /Spotify links are not supported/);
+  assert.match(start.description, /\$0\.36 per hour/);
 });
 
 test('get_job shows your own job, including the transcript id; someone else\'s looks like a missing one', async () => {

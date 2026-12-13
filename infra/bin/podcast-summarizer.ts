@@ -30,11 +30,11 @@ const storage = new PodcastSummarizerStorageStack(app, storageName, { env });
 
 const pipelineName = stackName('Pipeline');
 assertOwnStackName(pipelineName);
-new PodcastSummarizerPipelineStack(app, pipelineName, { env, storage });
+const pipeline = new PodcastSummarizerPipelineStack(app, pipelineName, { env, storage });
 
 // The MCP server needs a domain (certificate, DNS, sign-in return address), so it exists only when one is configured.
 if (domain) {
   const mcpName = stackName('Mcp');
   assertOwnStackName(mcpName);
-  new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
+  new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, pipeline, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
 }

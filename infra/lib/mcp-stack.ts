@@ -12,11 +12,13 @@ import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 import { PREFIX } from '../lambda/shared/retention';
 import type { PodcastSummarizerAuthStack } from './auth-stack';
+import type { PodcastSummarizerPipelineStack } from './pipeline-stack';
 import type { PodcastSummarizerStorageStack } from './storage-stack';
 
 export interface McpStackProps extends StackProps {
   auth: PodcastSummarizerAuthStack;
   storage: PodcastSummarizerStorageStack;
+  pipeline: PodcastSummarizerPipelineStack;
   hostedZoneId: string;
   zoneName: string;
   /** e.g. podcast.<zone> */
@@ -31,7 +33,7 @@ export interface McpStackProps extends StackProps {
 export class PodcastSummarizerMcpStack extends Stack {
   constructor(scope: Construct, id: string, props: McpStackProps) {
     super(scope, id, props);
-    const { auth, storage, mcpDomain } = props;
+    const { auth, storage, pipeline, mcpDomain } = props;
     if (!auth.mcpClient || !auth.authBaseUrl) throw new Error('The auth stack has no MCP sign-in: is MCP_DOMAIN set?');
 
     // Signs client ids, consent requests and sign-in state. Generated here, never in code or in the template.
@@ -50,6 +52,7 @@ export class PodcastSummarizerMcpStack extends Stack {
         JOBS_TABLE: storage.jobsTable.tableName,
         ARTIFACTS_TABLE: storage.artifactsTable.tableName,
         DATA_BUCKET: storage.bucket.bucketName,
+        STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
         USER_POOL_ID: auth.userPool.userPoolId,
         MCP_CLIENT_ID: auth.mcpClient.userPoolClientId,
         COGNITO_BASE: auth.authBaseUrl,
@@ -58,7 +61,11 @@ export class PodcastSummarizerMcpStack extends Stack {
       },
     });
     // Least privilege: jobs are read only; artifacts are read and updated (speaker names); only transcripts can be read from the bucket.
+    // Jobs: read, create (transcribe_podcast) and update (to mark a job that could not start). No delete.
     storage.jobsTable.grantReadData(fn);
+    storage.jobsTable.grant(fn, 'dynamodb:PutItem', 'dynamodb:UpdateItem');
+    // Start the workflow, and nothing else about it.
+    pipeline.stateMachine.grantStartExecution(fn);
     // Artifacts: read, and update only (set_speaker_names). No create, no delete.
     storage.artifactsTable.grantReadData(fn);
     storage.artifactsTable.grant(fn, 'dynamodb:UpdateItem');
