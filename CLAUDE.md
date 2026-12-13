@@ -9,6 +9,11 @@ Same conventions as the sibling `tasklister` repo, except where noted.
 - Secrets (ANTHROPIC_API_KEY, Spotify client credentials) come from the environment, never from the repo.
 - No account IDs, ARNs or hosted-zone IDs in committed code.
 
+## AWS architecture rules (see ARCHITECTURE.md)
+- Serverless first. Prefer, in order: a hardened managed service, then Lambda, then containers (Fargate), then EC2. Moving down the list needs a written reason.
+- Auth is Cognito (admin-created users, no self sign-up).
+- Work shared between users is cached by content (audio, transcript, summary); a second request for the same source must not repeat any step whose inputs are unchanged.
+
 ## Checks
 `npm test`, `npm run lint`, `npm run build` (typecheck). CI runs all three on PRs.
 
