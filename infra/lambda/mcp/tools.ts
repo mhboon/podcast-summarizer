@@ -86,6 +86,8 @@ const MAX_NAMES = 20;
 const MAX_NAME_LENGTH = 60;
 /** Running transcriptions per person. Each costs real money, so a runaway client cannot start dozens. */
 export const MAX_ACTIVE_JOBS = 3;
+/** Transcriptions a person can start per UTC day, whatever the cache holds: the ceiling on a runaway client. */
+export const MAX_JOBS_PER_DAY = 10;
 const MAX_URL_LENGTH = 2000;
 const MAX_EPISODE_LENGTH = 200;
 
@@ -190,6 +192,9 @@ export async function runTool(ctx: Ctx, name: string, args: Record<string, unkno
         if (same) return ok({ job_id: same.jobId, status: same.status, note: 'You already have this transcription running; follow it with get_job.' });
         if (active.length >= MAX_ACTIVE_JOBS) throw new ToolError(`You already have ${active.length} transcriptions running (the limit is ${MAX_ACTIVE_JOBS}). Wait for one to finish; get_job shows their progress.`);
 
+        if (!(await deps.takeDailySlot(ctx.userId, new Date().toISOString().slice(0, 10), MAX_JOBS_PER_DAY))) {
+          throw new ToolError(`You have started ${MAX_JOBS_PER_DAY} transcriptions today, which is the daily limit. It resets at midnight UTC.`);
+        }
         const jobId = randomUUID();
         await deps.createJob({ jobId, userId: ctx.userId, createdAt: new Date().toISOString(), status: 'queued', sourceUrl: url.href, ...(episode ? { episode } : {}), language, expiresAt: expiresAt('job') });
         try {

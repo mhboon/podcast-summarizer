@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Transcript } from '../../src/types';
 import type { Ctx } from '../lambda/mcp/auth';
 import type { Deps } from '../lambda/mcp/deps';
-import { checkSourceUrl, cleanSpeakerName, MAX_ACTIVE_JOBS, parseTime, runTool, TOOLS } from '../lambda/mcp/tools';
+import { checkSourceUrl, cleanSpeakerName, MAX_ACTIVE_JOBS, MAX_JOBS_PER_DAY, parseTime, runTool, TOOLS } from '../lambda/mcp/tools';
 import type { WorkflowInput } from '../lambda/mcp/deps';
 import type { JobItem, TranscriptArtifact } from '../lambda/shared/model';
 
@@ -33,6 +33,7 @@ function fake(over: Partial<{ arts: TranscriptArtifact[]; jobs: JobItem[] }> = {
   const started: WorkflowInput[] = [];
   const created: JobItem[] = [];
   const failed: string[] = [];
+  const slots = new Map<string, number>();
   const deps: Deps = {
     getJob: async (id) => jobs.get(id) ?? null,
     getTranscriptArtifact: async (id) => arts.get(id) ?? null,
@@ -46,6 +47,13 @@ function fake(over: Partial<{ arts: TranscriptArtifact[]; jobs: JobItem[] }> = {
       arts.get(id)!.speakerNames = names;
     },
     listActiveJobs: async (userId) => [...jobs.values()].filter((j) => j.userId === userId && ['queued', 'downloading', 'transcribing'].includes(j.status)),
+    takeDailySlot: async (userId, day, max) => {
+      const k = `${userId}#${day}`;
+      const n = slots.get(k) ?? 0;
+      if (n >= max) return false;
+      slots.set(k, n + 1);
+      return true;
+    },
     createJob: async (job) => {
       created.push(job);
       jobs.set(job.jobId, job);
@@ -111,6 +119,29 @@ test('transcribe_podcast: a person can have at most three running, each costing 
   assert.equal((await runTool(OTHER, 'transcribe_podcast', { source_url: SRC }, w.deps)).isError, undefined);
   const w2 = fake({ jobs: [1, 2, 3].map((i) => runningJob({ jobId: `r-${i}`, status: 'ready', sourceUrl: `https://feeds.example.org/${i}.xml` })) });
   assert.equal((await runTool(ME, 'transcribe_podcast', { source_url: SRC }, w2.deps)).isError, undefined);
+});
+
+test('transcribe_podcast: a person gets a fixed number of new transcriptions per day, however they vary the request', async () => {
+  const w = fake({ jobs: [] });
+  const asked = async (i: number) => runTool(ME, 'transcribe_podcast', { source_url: SRC, language: 'nl', refresh: true, episode: `ep ${i}` }, w.deps);
+  for (let i = 0; i < MAX_JOBS_PER_DAY; i++) {
+    const r = await asked(i);
+    assert.equal(r.isError, undefined, `request ${i}`);
+    // finished, so the limit on running jobs is not what stops the next one
+    for (const j of w.jobs.values()) j.status = 'ready';
+  }
+  const over = await asked(99);
+  assert.equal(over.isError, true);
+  assert.match(text(over), /daily limit/);
+  assert.equal(w.started.length, MAX_JOBS_PER_DAY);
+  // the day's count is per person
+  assert.equal((await runTool(OTHER, 'transcribe_podcast', { source_url: SRC }, w.deps)).isError, undefined);
+});
+
+test('transcribe_podcast: asking again for a running request does not use up a daily slot', async () => {
+  const w = fake({ jobs: [runningJob({ jobId: 'again' })] });
+  for (let i = 0; i < MAX_JOBS_PER_DAY + 3; i++) await runTool(ME, 'transcribe_podcast', { source_url: SRC, language: 'nl' }, w.deps);
+  assert.equal(w.started.length, 0);
 });
 
 test('transcribe_podcast refuses addresses that cannot work or must not be fetched, and says why', async () => {

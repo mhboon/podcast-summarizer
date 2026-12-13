@@ -31,6 +31,12 @@ export function looksLikeAudioUrl(url: string): boolean {
   }
 }
 
+/** Feed text that is shown to people and to Claude: no invisible or control characters, one line, bounded. */
+export function cleanLabel(v: string, max = 200): string {
+  const spaced = v.replace(/\p{Cf}/gu, '').replace(/\s+/g, ' ');
+  return [...spaced].filter((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127).join('').trim().slice(0, max);
+}
+
 const text = (v: unknown): string => {
   if (v == null) return '';
   if (typeof v === 'object') return text((v as Record<string, unknown>)['#text']);
@@ -76,7 +82,7 @@ export function parseFeed(xml: string): Episode[] {
   }
   const channel = doc?.rss?.channel;
   if (!channel) throw new UserError('The URL did not return an RSS feed (no <rss><channel>). Give the RSS feed URL or a direct MP3 URL.');
-  const show = text(channel.title);
+  const show = cleanLabel(text(channel.title));
   const items: unknown[] = Array.isArray(channel.item) ? channel.item : channel.item ? [channel.item] : [];
   const episodes: Episode[] = [];
   for (const raw of items) {
@@ -87,7 +93,7 @@ export function parseFeed(xml: string): Episode[] {
     const pub = text(it.pubDate);
     const d = pub ? new Date(pub) : null;
     episodes.push({
-      title: text(it.title),
+      title: cleanLabel(text(it.title)),
       show,
       published: d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null,
       durationSec: parseDuration(it['itunes:duration']),

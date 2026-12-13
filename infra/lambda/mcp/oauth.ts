@@ -81,7 +81,16 @@ export function authorizationServerMetadata(base: string) {
 const hasControl = (s: string, spaces: boolean) => [...s].some((c) => c.charCodeAt(0) < (spaces ? 33 : 32) || c.charCodeAt(0) === 127);
 
 /**
- * A return address we are willing to send a signed-in person to: https anywhere, http only on this
+ * The web hosts a client may be sent back to. This server is for a closed group that uses Claude, so
+ * anything else could only be someone trying to receive a sign-in code; open registration would let
+ * them. `ALLOWED_REDIRECT_HOSTS` (comma separated) replaces the default.
+ */
+export function allowedHttpsHosts(): string[] {
+  return (process.env.ALLOWED_REDIRECT_HOSTS ?? 'claude.ai,claude.com').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean);
+}
+
+/**
+ * A return address we are willing to send a signed-in person to: https on an allowed host, http only on this
  * computer (RFC 8252), or an app's own scheme (a known MCP client's, or reverse-DNS style); never one
  * that runs code or opens a browser. No fragment and no credentials.
  */
@@ -95,7 +104,7 @@ export function checkRedirectUri(raw: unknown): URL | null {
   }
   if (u.username || u.password) return null;
   const scheme = u.protocol.slice(0, -1);
-  if (scheme === 'https') return u.hostname ? u : null;
+  if (scheme === 'https') return allowedHttpsHosts().includes(u.hostname) ? u : null;
   if (scheme === 'http') return LOOPBACK_HOSTS.has(u.hostname) ? u : null;
   return appSchemeOk(scheme) ? u : null;
 }

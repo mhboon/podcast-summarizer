@@ -44,6 +44,7 @@ export class PodcastSummarizerPipelineStack extends Stack {
         runtime: lambda.Runtime.NODEJS_22_X,
         memorySize,
         timeout,
+        logGroup: new logs.LogGroup(this, `${logicalId}Logs`, { retention: logs.RetentionDays.ONE_MONTH }),
         environment: { JOBS_TABLE: jobsTable.tableName, ARTIFACTS_TABLE: artifactsTable.tableName, DATA_BUCKET: bucket.bucketName },
       });
 

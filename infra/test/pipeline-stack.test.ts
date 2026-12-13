@@ -31,6 +31,13 @@ function definition(t: Template): Definition {
 
 const next = (s: State): string[] => [s.Next, s.Default, ...(s.Choices ?? []).map((c) => c.Next), ...(s.Catch ?? []).map((c) => c.Next)].filter((x): x is string => !!x);
 
+test('every step Lambda has its own log group that expires', () => {
+  const t = synth();
+  const groups = Object.values(t.findResources('AWS::Logs::LogGroup'));
+  assert.equal(groups.length, 8, 'seven step functions and the workflow');
+  for (const g of groups) assert.equal((g.Properties as { RetentionInDays: number }).RetentionInDays, 30);
+});
+
 test('the stack name is ours', () => assert.doesNotThrow(() => assertOwnStackName(stackName('Pipeline'))));
 
 test('every state can be reached, and every path ends in success or failure', () => {

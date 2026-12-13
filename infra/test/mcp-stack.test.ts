@@ -20,6 +20,12 @@ function synth() {
   return Template.fromStack(stack);
 }
 
+test('logs are kept for a month, not forever', () => {
+  const t = synth();
+  t.resourceCountIs('AWS::Logs::LogGroup', 1);
+  t.hasResourceProperties('AWS::Logs::LogGroup', { RetentionInDays: 30 });
+});
+
 test('the stack name is ours', () => assert.doesNotThrow(() => assertOwnStackName(stackName('Mcp'))));
 
 test('one Lambda with the settings it needs, and no secret in its environment', () => {
