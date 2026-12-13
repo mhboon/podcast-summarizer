@@ -236,5 +236,5 @@ Known and accepted for a one-person group: no MFA on Cognito, no reserved Lambda
 
 - One Lambda (`AudioFn`, 1 GB, 2 GB scratch, 10 min, no retries) with a static ffmpeg in a layer and Polly neural voices. It is started by the MCP Lambda with an asynchronous invoke and records its own result (`ready` or `failed`) in the Artifacts table.
 - Same content, same file: the key is a hash of the transcript, the steps (times already snapped to words) and the voice. A running or finished one is reused; a failed or dead one (still "processing" after 15 minutes) is taken over by a conditional update.
-- The ffmpeg binary is not in git. `infra/scripts/fetch-ffmpeg.sh` downloads a pinned build and checks its sha256; the deploy workflow runs it and sets `REQUIRE_FFMPEG=1`, so a deploy without the binary fails at synth. It handles untrusted audio, so keep it current (Dependabot cannot see it).
+- The ffmpeg binary is not in git. `infra/scripts/fetch-ffmpeg.sh` downloads a pinned build and checks it against the publisher's md5 (the sha256 of what was used is logged); the deploy workflow runs it and sets `REQUIRE_FFMPEG=1`, so a deploy without the binary fails at synth. It handles untrusted audio, so keep it current (Dependabot cannot see it).
 - Downloads: `get_audio` gives a presigned https link, 15 minutes, and logs who asked (never the link).
