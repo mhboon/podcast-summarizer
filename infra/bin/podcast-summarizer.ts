@@ -2,7 +2,8 @@
 import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
 import { readDomainConfig } from '../lib/config';
-import { tagApp } from '../lib/naming';
+import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
 
 const app = new cdk.App();
 tagApp(app);
@@ -16,3 +17,6 @@ export const domain = readDomainConfig({ env: process.env, context: (k) => app.n
 
 // Stacks are added one concern at a time (auth, storage, pipeline, MCP). Every stack name comes from
 // stackName() in lib/naming.ts so it always starts with "PodcastSummarizer".
+const authName = stackName('Auth');
+assertOwnStackName(authName);
+new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain });
