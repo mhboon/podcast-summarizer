@@ -12,6 +12,15 @@ const xml = feed(
     item('Never a dull moment in Sittard.', 'Mon, 23 Nov 2026 12:00:00 +0000', 'https://x/c.mp3'),
 );
 
+test('titles from a feed are one short clean line, so they are safe to show and to hand to Claude', () => {
+  const nasty = `A\u202Eevil\u200B\ttitle\n\n${'x'.repeat(5000)}`;
+  const feed = `<rss><channel><title>${'S'.repeat(900)}</title><item><title>${nasty}</title><enclosure url="https://e.example/a.mp3"/></item></channel></rss>`;
+  const [ep] = parseFeed(feed);
+  assert.ok(ep.title.length <= 200 && ep.show.length <= 200);
+  assert.ok(!/[\u202E\u200B\t\n]/.test(ep.title));
+  assert.ok(ep.title.startsWith('Aevil title xxx'), ep.title.slice(0, 20));
+});
+
 test('parseFeed reads metadata', () => {
   const eps = parseFeed(xml);
   assert.equal(eps.length, 3);

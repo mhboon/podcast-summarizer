@@ -22,6 +22,8 @@ export interface Deps {
   saveSpeakerNames(id: string, names: Record<string, string>): Promise<void>;
   /** This person's jobs that are still queued or running, newest first. */
   listActiveJobs(userId: string): Promise<JobItem[]>;
+  /** Takes one of today's transcription slots for this person, atomically. False when the day's slots are used up. */
+  takeDailySlot(userId: string, day: string, max: number): Promise<boolean>;
   /** Creates the job; fails if the id exists. */
   createJob(job: JobItem): Promise<void>;
   /** Starts the workflow for a job (execution name = job id, so it can never run twice). */

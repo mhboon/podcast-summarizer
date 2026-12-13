@@ -57,6 +57,26 @@ export function awsDeps(): Deps {
       const now = Math.floor(Date.now() / 1000);
       return ((r.Items ?? []) as JobItem[]).filter((j) => isLive(j, now) && ['queued', 'downloading', 'transcribing'].includes(j.status));
     },
+    async takeDailySlot(userId, day, max) {
+      // One counter item per person and day, in the jobs table (it has no userId attribute, so it is
+      // not in the byUser index and get_job never shows it). The condition makes the count atomic.
+      try {
+        await db.send(
+          new UpdateCommand({
+            TableName: jobs,
+            Key: { jobId: `quota#${userId}#${day}` },
+            UpdateExpression: 'ADD #n :one SET expiresAt = :exp',
+            ConditionExpression: 'attribute_not_exists(#n) OR #n < :max',
+            ExpressionAttributeNames: { '#n': 'n' },
+            ExpressionAttributeValues: { ':one': 1, ':max': max, ':exp': Math.floor(Date.now() / 1000) + 3 * 86400 },
+          })
+        );
+        return true;
+      } catch (e) {
+        if ((e as { name?: string }).name === 'ConditionalCheckFailedException') return false;
+        throw e;
+      }
+    },
     async createJob(job) {
       await db.send(new PutCommand({ TableName: jobs, Item: job, ConditionExpression: 'attribute_not_exists(jobId)' }));
     },

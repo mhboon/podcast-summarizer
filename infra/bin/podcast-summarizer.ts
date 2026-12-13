@@ -13,7 +13,7 @@ tagApp(app);
 
 // No account IDs in source: the account comes from whichever credentials deploy (CDK_DEFAULT_ACCOUNT).
 // Region defaults to eu-west-1, as in tasklister.
-export const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: process.env.CDK_DEFAULT_REGION ?? 'eu-west-1' };
+export const env = { account: process.env.CDK_DEFAULT_ACCOUNT, region: 'eu-west-1' };  // fixed: the CDK CLI fills CDK_DEFAULT_REGION from the caller's profile, which could be any region
 
 // Validates the domain settings now, so a bad value fails early. Used by the stacks added in later changes.
 export const domain = readDomainConfig({ env: process.env, context: (k) => app.node.tryGetContext(k) });

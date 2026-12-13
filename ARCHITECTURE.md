@@ -91,7 +91,7 @@ Transcript tools take a `transcript_id` (from `get_job` or `list_transcripts`), 
 
 | Tool | Purpose |
 |---|---|
-| `transcribe_podcast(source_url, episode?, language?, refresh?)` | Start a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. The same running request gives the same job; at most 3 running per person; Spotify and private addresses are refused up front. Custom vocabulary is not supported yet. |
+| `transcribe_podcast(source_url, episode?, language?, refresh?)` | Start a transcription. `episode` is `latest` or a title/date; ignored for a direct MP3. Returns `job_id`. The same running request gives the same job; at most 3 running and 10 started per UTC day per person (an atomic counter, so parallel calls cannot get past it); Spotify and private addresses are refused up front. Custom vocabulary is not supported yet. |
 | `get_job(job_id)` | Status (`queued`, `downloading`, `transcribing`, `ready`, `failed`), progress, an actionable error that names a failing host, metadata, and the **cost of this run**. |
 | `list_transcripts(query?)` | What already exists in the shared cache, with the total spent on each episode. |
 | `get_usage(since?, until?)` | Costs summed per service and per user over a period. |
@@ -221,3 +221,13 @@ As in tasklister, with SHA-pinned actions:
 - Whether the local summarize/verify/ask code is deleted or kept as trial tooling.
 - ffmpeg size in a Lambda layer **[verify]**; fall back to a container image if it does not fit.
 - Polly voice availability in eu-west-1 was confirmed for Laura (neural, `nl-NL`).
+
+## Security review (2026-12-13)
+
+An independent read-only review of `main` found nothing critical. Fixes made from it:
+- Daily ceiling of 10 new transcriptions per person (atomic counter item in the Jobs table), on top of 3 running.
+- Feed titles and show names are cleaned (no control or bidi characters, one line, 200 characters) when the feed is parsed.
+- Web return addresses for OAuth clients are limited to `claude.ai` and `claude.com` (`ALLOWED_REDIRECT_HOSTS` replaces the list); loopback and app schemes are unchanged.
+- The deploy region is fixed to eu-west-1; Lambda logs expire after 30 days.
+
+Known and accepted for a one-person group: no MFA on Cognito, no reserved Lambda concurrency (a quota change could break a deploy in a shared account), stuck jobs count toward the running limit until their 90-day expiry.

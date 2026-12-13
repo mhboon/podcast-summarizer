@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   answerConsent,
   authorizationServerMetadata,
+  allowedHttpsHosts,
   checkRedirectUri,
   finishSignIn,
   parseClient,
@@ -62,11 +63,22 @@ test('signed tokens only verify for their own purpose and key, and expire', () =
 });
 
 test('return addresses: https, this computer, and app schemes; nothing that runs code', () => {
-  for (const ok of [CLAUDE, 'https://chatgpt.com/connector/oauth/abc', 'http://localhost:3118/callback', 'http://127.0.0.1/callback', 'http://[::1]:8080/cb', 'cursor://anysphere.cursor-retrieval/oauth/user-x/callback', 'vscode://vscode.github-authentication/did-authenticate', 'com.example.app://oauth/callback', 'claude://oauth/cb']) {
+  for (const ok of [CLAUDE, 'https://claude.com/api/mcp/auth_callback', 'http://localhost:3118/callback', 'http://127.0.0.1/callback', 'http://[::1]:8080/cb', 'cursor://anysphere.cursor-retrieval/oauth/user-x/callback', 'vscode://vscode.github-authentication/did-authenticate', 'com.example.app://oauth/callback', 'claude://oauth/cb']) {
     assert.ok(checkRedirectUri(ok), ok);
   }
-  for (const bad of ['http://evil.example/cb', 'javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'ftp://x.example/', 'https://u:p@x.example/', 'https://x.example/cb#frag', 'https://x.example/cb\nHost: y', 'https://x.example/ cb', 'not a url', '', 5, null, 'https://x.example/' + 'a'.repeat(300), 'chrome-extension://abc/cb', 'microsoft-edge:https://evil.example/cb', 'googlechromes://evil.example/cb', 'x-safari-https://evil.example/cb', 'opera-https://evil.example/cb', 'firefox://open-url?url=https://evil.example', 'intent://evil#Intent;scheme=https;end', 'ms-excel:ofe|u|https://evil.example/x', 'somerandomapp://cb']) {
+  for (const bad of ['https://evil.example/cb', 'https://chatgpt.com/connector/oauth/abc', 'https://claude.ai.evil.example/cb', 'https://sub.claude.ai/cb', 'http://evil.example/cb', 'javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'ftp://x.example/', 'https://u:p@x.example/', 'https://x.example/cb#frag', 'https://x.example/cb\nHost: y', 'https://x.example/ cb', 'not a url', '', 5, null, 'https://x.example/' + 'a'.repeat(300), 'chrome-extension://abc/cb', 'microsoft-edge:https://evil.example/cb', 'googlechromes://evil.example/cb', 'x-safari-https://evil.example/cb', 'opera-https://evil.example/cb', 'firefox://open-url?url=https://evil.example', 'intent://evil#Intent;scheme=https;end', 'ms-excel:ofe|u|https://evil.example/x', 'somerandomapp://cb']) {
     assert.equal(checkRedirectUri(bad), null, String(bad));
+  }
+});
+
+test('which web hosts may be registered can be set, and the default is only Claude', () => {
+  assert.deepEqual(allowedHttpsHosts(), ['claude.ai', 'claude.com']);
+  process.env.ALLOWED_REDIRECT_HOSTS = ' Example.org ,';
+  try {
+    assert.ok(checkRedirectUri('https://example.org/cb'));
+    assert.equal(checkRedirectUri(CLAUDE), null, 'the setting replaces the default');
+  } finally {
+    delete process.env.ALLOWED_REDIRECT_HOSTS;
   }
 });
 
