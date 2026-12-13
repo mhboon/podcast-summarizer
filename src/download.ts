@@ -1,8 +1,8 @@
 import { createWriteStream } from 'node:fs';
 import { rename, stat, unlink } from 'node:fs/promises';
-import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { UserError } from './errors';
+import { safeGet, type GetOptions } from './net';
 
 export interface Downloaded {
   path: string;
@@ -11,34 +11,54 @@ export interface Downloaded {
   finalHost: string;
 }
 
+export interface DownloadOptions extends GetOptions {
+  /** Refuse larger files (bytes). Default 1 GiB; Amazon Transcribe itself stops at 2 GB. */
+  maxBytes?: number;
+}
+
 /**
- * Streams the audio to `dest` (never held in memory; episodes can be 150+ MB). Follows redirects.
- * On failure the error names the host that failed; no alternative route is tried.
+ * Streams the audio to `dest` (never held in memory; episodes can be 150+ MB). Follows redirects, each one
+ * checked (see net.ts). On failure the error names the host that failed; no alternative route is tried.
  */
-export async function downloadAudio(url: string, dest: string, fetchImpl: typeof fetch = fetch): Promise<Downloaded> {
+export async function downloadAudio(url: string, dest: string, opts: DownloadOptions = {}): Promise<Downloaded> {
   const host = new URL(url).host;
-  let res: Response;
+  const maxBytes = opts.maxBytes ?? 1024 ** 3;
+  let res;
   try {
-    res = await fetchImpl(url, { redirect: 'follow', headers: { 'user-agent': 'podcast-summarizer/0.1' }, signal: AbortSignal.timeout(30_000) });
+    res = await safeGet(url, { timeoutMs: 30_000, ...opts });
   } catch (e) {
+    if (e instanceof UserError) throw e;
     throw new UserError(`Download failed: could not reach ${host} (${(e as Error).message}). The host may block automated downloads; no other route was tried.`);
   }
-  const finalHost = res.url ? new URL(res.url).host : host;
-  if (!res.ok || !res.body) {
+  const finalHost = res.finalUrl.host;
+  if (res.status < 200 || res.status >= 300) {
+    res.body.resume();
     throw new UserError(`Download failed: ${finalHost} answered HTTP ${res.status}${finalHost !== host ? ` (redirected from ${host})` : ''}. No other route was tried.`);
   }
-  const type = res.headers.get('content-type') ?? '';
-  if (/text\/html/i.test(type)) throw new UserError(`Download failed: ${finalHost} returned a web page, not audio. Give the direct MP3 URL or the RSS feed.`);
+  const type = String(res.headers['content-type'] ?? '');
+  if (/text\/html/i.test(type)) {
+    res.body.destroy();
+    throw new UserError(`Download failed: ${finalHost} returned a web page, not audio. Give the direct MP3 URL or the RSS feed.`);
+  }
+  const expected = Number(res.headers['content-length'] ?? 0);
+  if (expected > maxBytes) {
+    res.body.destroy();
+    throw new UserError(`Download refused: ${finalHost} reports ${Math.round(expected / 1024 / 1024)} MB, over the ${Math.round(maxBytes / 1024 / 1024)} MB limit.`);
+  }
   const tmp = `${dest}.part`;
+  let received = 0;
+  res.body.on('data', (c: Buffer) => {
+    received += c.length;
+    if (received > maxBytes) res.body.destroy(new Error(`more than ${Math.round(maxBytes / 1024 / 1024)} MB received`));
+  });
   try {
-    await pipeline(Readable.fromWeb(res.body as never), createWriteStream(tmp));
+    await pipeline(res.body, createWriteStream(tmp));
   } catch (e) {
     await unlink(tmp).catch(() => undefined);
     throw new UserError(`Download from ${finalHost} was interrupted: ${(e as Error).message}.`);
   }
   await rename(tmp, dest);
   const { size } = await stat(dest);
-  const expected = Number(res.headers.get('content-length') ?? 0);
   if (expected && size !== expected) throw new UserError(`Download from ${finalHost} is incomplete (${size} of ${expected} bytes). Retry.`);
   return { path: dest, bytes: size, finalHost };
 }

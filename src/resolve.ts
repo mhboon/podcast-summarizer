@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { UserError } from './errors';
+import { readText, safeGet, type GetOptions } from './net';
 
 export interface Episode {
   title: string;
@@ -138,19 +139,35 @@ export function selectEpisode(episodes: Episode[], selector?: string): Episode {
   );
 }
 
-export async function fetchText(url: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  let res: Response;
-  try {
-    res = await fetchImpl(url, { redirect: 'follow', headers: { 'user-agent': 'podcast-summarizer/0.1' }, signal: AbortSignal.timeout(60_000) });
-  } catch (e) {
-    throw new UserError(`Could not reach ${new URL(url).host}: ${(e as Error).message}`);
+export async function fetchText(url: string, fetchImpl?: typeof fetch, opts: GetOptions = {}): Promise<string> {
+  const host = (() => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  })();
+  if (fetchImpl) {
+    // Injected fetch: tests only. Production goes through the guarded GET below.
+    const res = await fetchImpl(url, { redirect: 'follow', headers: { 'user-agent': 'podcast-summarizer/0.1' }, signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new UserError(`${host} answered HTTP ${res.status} for the feed URL.`);
+    return res.text();
   }
-  if (!res.ok) throw new UserError(`${new URL(url).host} answered HTTP ${res.status} for the feed URL.`);
-  return res.text();
+  let res;
+  try {
+    res = await safeGet(url, { timeoutMs: 60_000, headers: { 'accept-encoding': 'gzip, deflate, br' }, ...opts });
+  } catch (e) {
+    if (e instanceof UserError) throw e;
+    throw new UserError(`Could not reach ${host}: ${(e as Error).message}`);
+  }
+  if (res.status < 200 || res.status >= 300) {
+    res.body.resume();
+    throw new UserError(`${res.finalUrl.host} answered HTTP ${res.status} for the feed URL.`);
+  }
+  return readText(res);
 }
 
-/** An MP3 URL is used as is; anything else is fetched as an RSS feed and the episode picked. */
-export async function resolveSource(sourceUrl: string, episodeSelector?: string, fetchImpl: typeof fetch = fetch): Promise<ResolvedSource> {
+export async function resolveSource(sourceUrl: string, episodeSelector?: string, fetchImpl?: typeof fetch, net: GetOptions = {}): Promise<ResolvedSource> {
   let u: URL;
   try {
     u = new URL(sourceUrl);
@@ -159,7 +176,7 @@ export async function resolveSource(sourceUrl: string, episodeSelector?: string,
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new UserError('Only http(s) URLs are supported.');
   if (looksLikeAudioUrl(sourceUrl)) return { kind: 'mp3', audioUrl: sourceUrl, episode: null };
-  const xml = await fetchText(sourceUrl, fetchImpl);
+  const xml = await fetchText(sourceUrl, fetchImpl, net);
   const episode = selectEpisode(parseFeed(xml), episodeSelector);
   return { kind: 'rss', audioUrl: episode.audioUrl, episode };
 }

@@ -16,18 +16,30 @@ const server = createServer((req, res) => {
 });
 test.before(() => new Promise<void>((r) => server.listen(0, '127.0.0.1', r)));
 test.after(() => server.close());
+/** The test server is on 127.0.0.1, which the guard refuses by default. */
+const LOCAL = { allowPrivate: true };
 const base = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 test('downloads through a redirect', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dl-'));
-  const r = await downloadAudio(`${base()}/redir`, join(dir, 'a.mp3'));
+  const r = await downloadAudio(`${base()}/redir`, join(dir, 'a.mp3'), LOCAL);
   assert.equal(r.bytes, body.length);
   assert.deepEqual(await readFile(r.path), body);
 });
 
 test('errors name the host', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dl-'));
-  await assert.rejects(downloadAudio(`${base()}/nope`, join(dir, 'x.mp3')), /127\.0\.0\.1:\d+ answered HTTP 403/);
-  await assert.rejects(downloadAudio(`${base()}/page`, join(dir, 'y.mp3')), /web page, not audio/);
-  await assert.rejects(downloadAudio('http://127.0.0.1:1/a.mp3', join(dir, 'z.mp3')), /could not reach 127\.0\.0\.1:1/);
+  await assert.rejects(downloadAudio(`${base()}/nope`, join(dir, 'x.mp3'), LOCAL), /127\.0\.0\.1:\d+ answered HTTP 403/);
+  await assert.rejects(downloadAudio(`${base()}/page`, join(dir, 'y.mp3'), LOCAL), /web page, not audio/);
+  await assert.rejects(downloadAudio('http://127.0.0.1:1/a.mp3', join(dir, 'z.mp3'), LOCAL), /could not reach 127\.0\.0\.1:1/);
+});
+
+test('a file over the size limit is refused before it is saved', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dl-'));
+  await assert.rejects(downloadAudio(`${base()}/a.mp3`, join(dir, 'big.mp3'), { ...LOCAL, maxBytes: 1000 }), /over the .* limit|more than/);
+});
+
+test('by default a local address is refused', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dl-'));
+  await assert.rejects(downloadAudio(`${base()}/a.mp3`, join(dir, 'a.mp3')), /Refusing 127\.0\.0\.1:\d+/);
 });

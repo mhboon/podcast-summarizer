@@ -32,7 +32,7 @@ test('pipeline writes raw + corrected transcripts, summary, and reuses the trans
   const run = (out: string) =>
     runPipeline(
       { sourceUrl: `${base}/a.mp3`, glossary: { entries: [{ canonical: 'Martijn Merks', aliases: ['Martin Merk'] }] } },
-      { engine, llm, outDir: join(dir, out), cacheDir: join(dir, 'cache') },
+      { engine, llm, outDir: join(dir, out), cacheDir: join(dir, 'cache'), net: { allowPrivate: true } },
     );
   const r = await run('one');
   assert.equal(await readFile(join(dir, 'one/transcript_raw.txt'), 'utf8'), '[00:00:05] Goedavond Martin Merk, welkom.\n');
@@ -46,7 +46,7 @@ test('pipeline writes raw + corrected transcripts, summary, and reuses the trans
 test('pipeline reports the failing host', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'pl-'));
   await assert.rejects(
-    runPipeline({ sourceUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/missing.mp3` }, { engine, llm, outDir: dir, cacheDir: dir }),
+    runPipeline({ sourceUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/missing.mp3` }, { engine, llm, outDir: dir, cacheDir: dir, net: { allowPrivate: true } }),
     /127\.0\.0\.1:\d+ answered HTTP 404/,
   );
 });

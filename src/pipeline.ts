@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { downloadAudio } from './download';
+import type { GetOptions } from './net';
 import { type Glossary, correctNames, dropPromptEchoes, formatCorrections } from './names';
 import { resolveSource, type Episode } from './resolve';
 import { summarize } from './summarize';
@@ -34,6 +35,8 @@ export interface PipelineDeps {
   outDir: string;
   cacheDir: string;
   onProgress?: (status: string, detail?: string) => void;
+  /** Options for the guarded HTTP client. Tests set `allowPrivate` to reach a local server; production leaves it empty. */
+  net?: GetOptions;
 }
 
 const sha256File = (path: string) =>
@@ -68,12 +71,12 @@ export async function runPipeline(input: PipelineInput, deps: PipelineDeps) {
   await mkdir(join(cacheDir, 'transcripts'), { recursive: true });
 
   progress('resolving');
-  const src = await time('resolve_s', () => resolveSource(input.sourceUrl, input.episode));
+  const src = await time('resolve_s', () => resolveSource(input.sourceUrl, input.episode, undefined, deps.net));
   const ep: Partial<Episode> = src.episode ?? { title: new URL(src.audioUrl).pathname.split('/').pop() };
 
   progress('downloading', new URL(src.audioUrl).host);
   const audioPath = join(cacheDir, 'audio', `${createHash('sha1').update(src.audioUrl).digest('hex').slice(0, 12)}.mp3`);
-  const dl = await time('download_s', () => downloadAudio(src.audioUrl, audioPath));
+  const dl = await time('download_s', () => downloadAudio(src.audioUrl, audioPath, deps.net));
   const audioSha = await sha256File(audioPath);
   const probed = await probeDuration(audioPath);
 
