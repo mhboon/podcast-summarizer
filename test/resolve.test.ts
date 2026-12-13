@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { looksLikeAudioUrl, parseDuration, parseFeed, resolveSource, selectEpisode } from '../src/resolve';
+import { looksLikeAudioUrl, parseDuration, parseFeed, resolveSource, selectEpisode, stripHtml } from '../src/resolve';
 
 const feed = (items: string) => `<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd"><channel><title>Show</title>${items}</channel></rss>`;
 const item = (title: string, date: string, url: string, dur = '6940') =>
@@ -56,4 +56,16 @@ test('resolveSource: mp3 passthrough and rss via injected fetch', async () => {
   assert.equal(rss.audioUrl, 'https://x/b.mp3');
   await assert.rejects(resolveSource('ftp://a/b'), /http/);
   await assert.rejects(resolveSource('nonsense'), /not a URL/);
+});
+
+test('stripHtml removes tags and decodes entities exactly once', () => {
+  assert.equal(stripHtml('<p>Jan &amp; Piet</p><p>tweede</p>'), 'Jan & Piet\ntweede');
+  assert.equal(stripHtml('a&nbsp;b &quot;c&quot; d&#39;s'), 'a b "c" d\'s');
+  // no double decoding: &amp;lt; stays &lt;
+  assert.equal(stripHtml('&amp;lt;script&amp;gt;'), '&lt;script&gt;');
+  // &lt;/&gt; are not decoded, so no tag can reappear
+  assert.equal(stripHtml('&lt;script&gt;alert(1)&lt;/script&gt;'), '&lt;script&gt;alert(1)&lt;/script&gt;');
+  // unterminated and nested tag fragments leave no "<"
+  assert.ok(!stripHtml('x <scr<script>ipt>y').includes('<script'));
+  assert.ok(!stripHtml('x <b onclick="1"').includes('<'));
 });

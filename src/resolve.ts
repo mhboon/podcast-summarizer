@@ -37,16 +37,18 @@ const text = (v: unknown): string => {
   return String(v).trim();
 };
 
+const ENTITIES: Record<string, string> = { '&nbsp;': ' ', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&#039;': "'" };
+
+/**
+ * HTML to plain text for feed descriptions. Tags are removed, then entities are decoded in ONE pass, so
+ * "&amp;lt;" becomes "&lt;" and not "<" (no double decoding). "&lt;" and "&gt;" are deliberately left as they are:
+ * decoding them could put a tag back into the text, and the result is only ever used as plain text.
+ */
 export function stripHtml(html: string): string {
   return html
     .replace(/<\s*(br|\/p|\/li|\/h\d)\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
+    .replace(/<[^>]*>?/g, '')
+    .replace(/&(?:nbsp|amp|quot|#0?39);/g, (m) => ENTITIES[m] ?? m)
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
