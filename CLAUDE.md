@@ -13,7 +13,7 @@ Same conventions as the sibling `tasklister` repo, except where noted.
 ## AWS architecture rules (see ARCHITECTURE.md)
 - Serverless first. Prefer, in order: a hardened managed service, then Lambda, then containers (Fargate), then EC2. Moving down the list needs a written reason.
 - Auth is Cognito (admin-created users, no self sign-up).
-- Work shared between users is cached by content (audio, transcript, summary); a second request for the same source must not repeat any step whose inputs are unchanged.
+- Work shared between users is cached by content (audio, transcript, generated audio); a second request for the same source must not repeat any step whose inputs are unchanged.
 
 ## Checks
 `npm test`, `npm run lint`, `npm run build` (typecheck) at the root and in `infra/`. CI runs all of them on PRs.
