@@ -27,6 +27,7 @@ export class PodcastSummarizerStorageStack extends Stack {
   public readonly spotifyBuildsTable: dynamodb.Table;
   public readonly spotifyCacheTable: dynamodb.Table;
   public readonly spotifyKey: kms.Key;
+  public readonly garminKeysTable: dynamodb.Table;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -81,6 +82,8 @@ export class PodcastSummarizerStorageStack extends Stack {
     this.spotifyTokensTable = table('SpotifyTokensTable', 'PodcastSummarizerSpotifyTokens', 'userId');
     this.spotifyBuildsTable = table('SpotifyBuildsTable', 'PodcastSummarizerSpotifyBuilds', 'buildId');
     this.spotifyCacheTable = table('SpotifyCacheTable', 'PodcastSummarizerSpotifyCache', 'cacheKey');
+    // Garmin: one Personal API key per person, encrypted with the key above (under its own context).
+    this.garminKeysTable = table('GarminKeysTable', 'PodcastSummarizerGarminKeys', 'userId');
 
     new CfnOutput(this, 'DataBucketName', { value: this.bucket.bucketName });
   }

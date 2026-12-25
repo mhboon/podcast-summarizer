@@ -57,8 +57,8 @@ test('the lifecycle rules and the shared retention constants agree', () => {
 
 test('all tables are on-demand, point-in-time recoverable, deletion protected, kept, and expire items with expiresAt', () => {
   const t = synth();
-  t.resourceCountIs('AWS::DynamoDB::Table', 5);
-  for (const name of ['PodcastSummarizerJobs', 'PodcastSummarizerArtifacts', 'PodcastSummarizerSpotifyTokens', 'PodcastSummarizerSpotifyBuilds', 'PodcastSummarizerSpotifyCache']) {
+  t.resourceCountIs('AWS::DynamoDB::Table', 6);
+  for (const name of ['PodcastSummarizerJobs', 'PodcastSummarizerArtifacts', 'PodcastSummarizerSpotifyTokens', 'PodcastSummarizerSpotifyBuilds', 'PodcastSummarizerSpotifyCache', 'PodcastSummarizerGarminKeys']) {
     t.hasResourceProperties('AWS::DynamoDB::Table', {
       TableName: name,
       BillingMode: 'PAY_PER_REQUEST',

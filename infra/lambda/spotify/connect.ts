@@ -3,43 +3,17 @@
  * to Spotify, so a Spotify account can only be linked to whoever is actually sitting at the browser. Both legs
  * are tied to that browser with the same kind of cookie as the MCP sign-in: a link someone else made is useless.
  */
-import { createHash, createHmac } from 'node:crypto';
 import { ctxFromToken, type Ctx } from '../mcp/auth';
-import { bindingOk, cookieName, hashNonce, newNonce, SCOPES, withParams, type Cognito } from '../mcp/oauth';
-import { notExpired, sign, verify } from '../mcp/signing';
+import { boundNonce, finishLogin, loginExpiry, startLogin, WRONG_BROWSER } from '../mcp/login';
+import { cookieName, hashNonce, withParams, type Cognito } from '../mcp/oauth';
+import { sign, verify } from '../mcp/signing';
 import { AUTHORIZE_URL, SPOTIFY_SCOPES, tokenCall } from './client';
 import type { SpotifyDeps } from './deps';
 
-const LIFETIME_SECONDS = 900;
-const expiry = (now: number) => Math.floor(now / 1000) + LIFETIME_SECONDS;
-const WRONG_BROWSER = 'This sign-in does not belong to this browser, or has expired. Please open the connect link again.';
-
 export type Step = { location: string; nonce: string } | { error: string };
 
-/** The PKCE verifier comes from the cookie's nonce, so it never appears in an address. */
-const pkce = (key: Buffer, nonce: string) => createHmac('sha256', key).update(`spotify-pkce.${nonce}`).digest('base64url');
-
-export function startConnect(key: Buffer, cognito: Cognito, now = Date.now(), nonce = newNonce()): { location: string; nonce: string } {
-  const state = sign('spotify-login', key, { nh: hashNonce(nonce), exp: expiry(now) });
-  const challenge = createHash('sha256').update(pkce(key, nonce)).digest('base64url');
-  const location = withParams(`${cognito.base}/oauth2/authorize`, {
-    client_id: cognito.clientId,
-    response_type: 'code',
-    redirect_uri: cognito.callback,
-    scope: SCOPES.join(' '),
-    state,
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-  });
-  return { location, nonce };
-}
-
-/** The cookie's nonce, when the state is ours, fresh, and from this browser. */
-function boundNonce(state: Record<string, unknown> | null, cookies: Record<string, string>, now: number): string | null {
-  if (!state || !notExpired(state, now) || typeof state.nh !== 'string') return null;
-  const nonce = cookies[cookieName(state.nh)];
-  return nonce && bindingOk(nonce, state.nh) ? nonce : null;
-}
+export const startConnect = (key: Buffer, cognito: Cognito, now?: number, nonce?: string): { location: string; nonce: string } =>
+  startLogin('spotify-login', key, cognito, now, nonce);
 
 /** Whether this /callback belongs to connecting Spotify (and not to an MCP client's sign-in). */
 export const isConnectState = (state: string | undefined, key: Buffer): boolean => !!verify('spotify-login', key, state);
@@ -54,24 +28,16 @@ export async function afterLogin(
   who: (token: string) => Promise<Ctx | null> = ctxFromToken,
   now = Date.now()
 ): Promise<Step> {
-  const nonce = boundNonce(verify('spotify-login', key, query.state), cookies, now);
-  if (!nonce) return { error: WRONG_BROWSER };
-  if (!query.code || !/^[\w.~-]{1,2000}$/.test(query.code)) return { error: 'The sign-in was not completed.' };
-  const res = await deps.fetch(`${cognito.base}/oauth2/token`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'authorization_code', client_id: cognito.clientId, code: query.code, redirect_uri: cognito.callback, code_verifier: pkce(key, nonce) }),
-  });
-  const token = res.ok ? ((await res.json()) as { access_token?: string }).access_token : undefined;
-  const ctx = token ? await who(token) : null;
-  if (!ctx) return { error: 'This account may not use this service.' };
+  const login = await finishLogin('spotify-login', query, cookies, key, cognito, deps.fetch, who, now);
+  if ('error' in login) return login;
+  const { ctx, nonce } = login;
   const app = await deps.app();
   const location = withParams(AUTHORIZE_URL, {
     client_id: app.clientId,
     response_type: 'code',
     redirect_uri: `${process.env.MCP_BASE}/spotify/callback`,
     scope: SPOTIFY_SCOPES.join(' '),
-    state: sign('spotify-state', key, { sub: ctx.userId, nh: hashNonce(nonce), exp: expiry(now) }),
+    state: sign('spotify-state', key, { sub: ctx.userId, nh: hashNonce(nonce), exp: loginExpiry(now) }),
     show_dialog: 'true',
   });
   return { location, nonce };

@@ -76,6 +76,7 @@ export class PodcastSummarizerMcpStack extends Stack {
         DATA_BUCKET: storage.bucket.bucketName,
         ...spotifyEnv,
         SPOTIFY_WORKER_FUNCTION: worker.functionName,
+        GARMIN_KEYS_TABLE: storage.garminKeysTable.tableName,
         STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
         AUDIO_FUNCTION: pipeline.audioFn.functionName,
         USER_POOL_ID: auth.userPool.userPoolId,
@@ -113,6 +114,8 @@ export class PodcastSummarizerMcpStack extends Stack {
       f.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: parameterArns }));
     }
     worker.grantInvoke(fn);
+    // Garmin: only the MCP function reads keys; it may delete one when the person disconnects.
+    storage.garminKeysTable.grant(fn, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
 
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: props.hostedZoneId, zoneName: props.zoneName });
     const certificate = new acm.Certificate(this, 'McpCertificate', { domainName: mcpDomain, validation: acm.CertificateValidation.fromDns(zone) });

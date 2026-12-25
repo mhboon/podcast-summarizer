@@ -1,3 +1,4 @@
+import { KEY_PAGE } from '../garmin/client';
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 
@@ -22,7 +23,7 @@ export function consentPage(clientName: string, redirectUri: string, request: st
   return page(
     'Connect to Podcast Summarizer',
     `<h1>Connect an app to Podcast Summarizer?</h1>
-<p><strong>${escapeHtml(clientName)}</strong> asks to start transcriptions, read transcripts, create audio and, if you connected Spotify, manage your playlists on your behalf, with your own access: nothing more than you can do yourself. Transcripts and generated audio are shared with the group.</p>
+<p><strong>${escapeHtml(clientName)}</strong> asks to start transcriptions, read transcripts, create audio and, if you connected Spotify, manage your playlists and, if you connected Garmin, read your Garmin health and activity data on your behalf, with your own access: nothing more than you can do yourself. Transcripts and generated audio are shared with the group.</p>
 <p>After you sign in, you are sent back to <strong>${escapeHtml(describeTarget(redirectUri))}</strong>.<br><span class="muted">Full address: <code>${escapeHtml(redirectUri)}</code></span></p>
 <p class="muted">The app's name is chosen by the app itself and is not checked. Only continue if you just started this from an app you trust.</p>
 <form method="post" action="/authorize/consent">
@@ -35,5 +36,21 @@ export function consentPage(clientName: string, redirectUri: string, request: st
 
 export const connectedPage = (): string =>
   page('Spotify connected', '<h1>Spotify is connected</h1><p>You can close this page and go back to Claude.</p>');
+
+export const garminKeyPage = (form: string, email: string): string =>
+  page(
+    'Connect Garmin',
+    `<h1>Connect Garmin</h1>
+<p>Signed in as <strong>${escapeHtml(email)}</strong>. Create a Personal API key at <a href="${KEY_PAGE}" target="_blank" rel="noopener noreferrer">Garmin Connect</a> and enter it here. Do not paste it into a chat.</p>
+<form method="post" action="/garmin/key" autocomplete="off">
+<input type="hidden" name="form" value="${escapeHtml(form)}">
+<p><input type="password" name="apiKey" required autocomplete="off" spellcheck="false" style="width:100%" aria-label="Garmin Personal API key"></p>
+<button class="go" type="submit">Save key</button>
+</form>
+<p class="muted">The key is stored encrypted and used only to read your own data.</p>`
+  );
+
+export const garminConnectedPage = (): string =>
+  page('Garmin connected', '<h1>Garmin is connected</h1><p>You can close this page and go back to Claude.</p>');
 
 export const errorPage = (message: string): string => page('Podcast Summarizer', `<h1>Can't continue</h1><p>${escapeHtml(message)}</p>`);

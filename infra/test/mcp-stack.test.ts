@@ -66,15 +66,15 @@ test('the Lambda may read jobs and create or update them, read and update artifa
     assert.ok(!a.startsWith('cognito-idp:') || a === 'cognito-idp:AdminGetUser', a);
     assert.notEqual(a, '*');
   }
-  // the one thing that may be deleted is a Spotify token Spotify has revoked
-  for (const s of statements.filter((x) => [x.Action].flat().includes('dynamodb:DeleteItem'))) assert.match(JSON.stringify(s.Resource), /SpotifyTokensTable/);
+  // the only things that may be deleted are a revoked Spotify token and a disconnected Garmin key
+  for (const s of statements.filter((x) => [x.Action].flat().includes('dynamodb:DeleteItem'))) assert.match(JSON.stringify(s.Resource), /SpotifyTokensTable|GarminKeysTable/);
   assert.ok(actions.includes('cognito-idp:AdminGetUser'));
   assert.ok(actions.includes('dynamodb:UpdateItem'), 'speaker names can be saved');
-  // creating items is for jobs and the Spotify tables only: never in the shared artifacts table
+  // creating items is for jobs and the Spotify and Garmin tables only: never in the shared artifacts table
   const puts = statements.filter((s) => [s.Action].flat().includes('dynamodb:PutItem'));
   assert.ok(puts.some((s) => JSON.stringify(s.Resource).includes('JobsTable')), 'jobs can be created');
   for (const s of puts) {
-    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table/);
+    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table|GarminKeysTable/);
     assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
   }
   // it may start the audio function (and only that one), and read generated audio and source audio (to link and to check it is there)
@@ -109,4 +109,12 @@ test('no secret value, and no account id other than the made-up test one, is in 
   assert.ok(!/AKIA[0-9A-Z]{16}/.test(json));
   const ids = new Set(json.match(/\b\d{12}\b/g) ?? []);
   assert.ok([...ids].every((id) => id === '111111111111'), [...ids].join());
+});
+
+test('Garmin keys can be read, written and deleted by the MCP function only, and nothing else', () => {
+  const policies = Object.values(synth().findResources('AWS::IAM::Policy')) as { Properties: { Roles: unknown; PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }[];
+  const garmin = policies.flatMap((p) => p.Properties.PolicyDocument.Statement.filter((s) => JSON.stringify(s.Resource).includes('GarminKeys')).map((s) => ({ s, roles: JSON.stringify(p.Properties.Roles) })));
+  assert.equal(garmin.length, 1);
+  assert.deepEqual([garmin[0].s.Action].flat().sort(), ['dynamodb:DeleteItem', 'dynamodb:GetItem', 'dynamodb:PutItem']);
+  assert.match(garmin[0].roles, /McpFn/);
 });

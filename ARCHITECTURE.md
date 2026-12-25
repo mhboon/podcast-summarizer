@@ -238,6 +238,13 @@ Tools `spotify_*` on the same MCP server (code in `infra/lambda/spotify/`).
   `skip_in`. The server fetches no list URLs.
 - Not built yet: the rename to `mbo-tools`.
 
+## Garmin tools
+
+Read-only tools on the same MCP server, using Garmin's Personal API. Each member enters their own key in a web form
+after a Cognito sign-in (`/garmin/connect`), so it never passes through the MCP client. It is kept encrypted in
+`PodcastSummarizerGarminKeys` (the Spotify token key, separate encryption context); the 24-hour access tokens stay in
+memory. No Garmin data is stored.
+
 ## Open points
 
 - Whether the local summarize/verify/ask code is deleted or kept as trial tooling.
