@@ -33,7 +33,10 @@ export const SPOTIFY_INSTRUCTIONS =
   'Spotify: work in batches, never one song or one artist at a time when a batch will do. ' +
   `Songs known by artist and title: collect them all first, then call spotify_change_songs with up to ${MAX_SONGS} per call. It finds them on Spotify itself, so do not search for each one first. ` +
   `Track URIs: pass up to ${MAX_URIS} in one spotify_edit_playlist_tracks or spotify_create_playlist call. ` +
-  `More than ${MAX_DIRECT_ARTISTS} artists: one spotify_build_playlist call with all of them (up to ${MAX_BUILD_ARTISTS}), not repeated spotify_popular_tracks calls. ` +
+  'Popular tracks: by default, find them with your own web search of the artist on Last.fm and pass the titles to spotify_change_songs; for a latest single, spotify_search and spotify_get show what an artist released. ' +
+  'spotify_popular_tracks and spotify_build_playlist rank by ListenBrainz instead: use them only when the user asks for ListenBrainz. ' +
+  'If you cannot search the web or find nothing on Last.fm, say so and offer ListenBrainz. ' +
+  `With ListenBrainz and more than ${MAX_DIRECT_ARTISTS} artists: one spotify_build_playlist call with all of them (up to ${MAX_BUILD_ARTISTS}), not repeated spotify_popular_tracks calls. ` +
   'Changes are previewed first: show the user the dry run, then repeat the same call with dry_run false.';
 
 export const SPOTIFY_TOOLS: ToolDef[] = [
@@ -107,7 +110,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   },
   {
     name: 'spotify_popular_tracks',
-    description: `Each artist's most popular tracks (from Last.fm) and optionally their latest single (MusicBrainz), with Spotify URIs. At most ${MAX_DIRECT_ARTISTS} artists per call; for more, use spotify_build_playlist with dry_run.`,
+    description: `Only when the user asks for ListenBrainz (otherwise web search Last.fm and use spotify_change_songs). Each artist's most popular tracks (from ListenBrainz) and optionally their latest single (MusicBrainz), with Spotify URIs. At most ${MAX_DIRECT_ARTISTS} artists per call; for more, use spotify_build_playlist with dry_run.`,
     inputSchema: obj(
       { artists: list('Exact artist names'), per_artist: int(1, 5, 'Popular tracks per artist, default 3'), latest_single: bool('Also the latest single; default false'), skip_versions: bool('Skip live, remix, edit and similar titles; default true') },
       ['artists']
@@ -117,7 +120,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   {
     name: 'spotify_build_playlist',
     description:
-      `Builds a playlist from a list of artists (for example a festival lineup): per artist the most popular track(s) and the latest single. Runs in the background and returns a build_id; follow it with spotify_get_build. dry_run is true unless you say otherwise: show the user the picks first, then run it again with dry_run false (quick, the picks are remembered). At most ${MAX_BUILD_ARTISTS} artists.`,
+      `Only when the user asks for ListenBrainz (otherwise web search Last.fm and use spotify_change_songs). Builds a playlist from a list of artists (for example a festival lineup): per artist the most popular track(s) and the latest single. Runs in the background and returns a build_id; follow it with spotify_get_build. dry_run is true unless you say otherwise: show the user the picks first, then run it again with dry_run false (quick, the picks are remembered). At most ${MAX_BUILD_ARTISTS} artists.`,
     inputSchema: obj(
       {
         name: str('Playlist name'),
@@ -377,7 +380,7 @@ async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: 
       const buildId = randomUUID();
       await deps.putBuild({ buildId, userId: ctx.userId, status: 'queued', createdAt: new Date().toISOString(), startedAt: nowS, params, done: 0, picks: [], notes: [], expiresAt: nowS + 7 * 86400 });
       await deps.startBuild(buildId);
-      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 4 : 2)) / 60)} minute(s). Follow it with spotify_get_build.` };
+      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 6 : 4)) / 60)} minute(s). Follow it with spotify_get_build.` };
     }
     default:
       throw new UserError('Unknown tool.');

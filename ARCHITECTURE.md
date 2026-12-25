@@ -42,7 +42,7 @@ Order: hardened managed service, then Lambda, then containers (Fargate), then EC
 | Steps: resolve, fetch, ingest, MCP handler | Lambda (Node 22, TypeScript) | Lambda |
 | Audio assembly | Lambda with an ffmpeg layer, async invoke | Lambda (container image only if the layer is too big) |
 | Storage | S3; one DynamoDB table per entity (tasklister convention) | managed |
-| Secrets | Secrets Manager (OAuth signing secret); SSM `SecureString` (Spotify client id and secret, Last.fm key) | managed |
+| Secrets | Secrets Manager (OAuth signing secret); SSM `SecureString` (Spotify client id and secret, ListenBrainz token) | managed |
 | Events | EventBridge (Transcribe job state change resumes the workflow) | managed |
 
 ## Engine decision: Transcribe, with evidence
@@ -229,7 +229,8 @@ Tools `spotify_*` on the same MCP server (code in `infra/lambda/spotify/`).
   overwrites an existing playlist only with `replace_existing`.
 - **Builds** run in a worker Lambda (10 minutes, no retries) because MusicBrainz allows about one request per second.
   Lookups are cached in `PodcastSummarizerSpotifyCache`, so a second run is quick.
-- **Sources**: Last.fm for popular tracks and MusicBrainz for latest singles, because Spotify's development mode gives
+- **Sources**: by default the client web searches Last.fm for popular tracks (its API needs a paid key), and the server's
+  ListenBrainz ranking is used on request. MusicBrainz gives latest singles. Spotify's development mode gives
   neither. **[verify]** the February 2026 endpoints and limits against a real account: Spotify's documentation could
   not be read while this was written.
 - **Yearlists** are not a server job: Claude reads and combines the lists, and `spotify_change_songs` adds (or removes)

@@ -2,5 +2,5 @@
 export const PARAMETERS = {
   clientId: '/podcast-summarizer/spotify/client-id',
   clientSecret: '/podcast-summarizer/spotify/client-secret',
-  lastfmKey: '/podcast-summarizer/lastfm/api-key',
+  listenbrainzToken: '/podcast-summarizer/listenbrainz/token',
 } as const;

@@ -103,7 +103,7 @@ export class PodcastSummarizerMcpStack extends Stack {
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [auth.userPool.userPoolArn] }));
 
     // Spotify, for both functions: tokens (including removing one Spotify has revoked), builds, the lookup cache,
-    // the key, and the three parameters holding the app's credentials and the Last.fm key.
+    // the key, and the three parameters holding the app's credentials and the ListenBrainz token.
     const parameterArns = Object.values(PARAMETERS).map((name) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: name.slice(1) }));
     for (const f of [fn, worker]) {
       storage.spotifyTokensTable.grant(f, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
