@@ -6,6 +6,7 @@ import { connectUrl, spotifyFor, type Spotify } from './client';
 import type { BuildParams, Pick, SpotifyDeps } from './deps';
 import { picksFor, type Track } from './picks';
 import { addItems, createPlaylist, myPlaylists, ownPlaylist, playlistId, playlistLink, removeItems, replaceItems, type Playlist } from './playlists';
+import { changeSongs, MAX_SKIP_PLAYLISTS, MAX_SONGS, type Song } from './songs';
 
 /** Artists answered right away; more than this is a build job (the request would time out). */
 export const MAX_DIRECT_ARTISTS = 3;
@@ -76,6 +77,23 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
     inputSchema: obj(
       { playlist: PLAYLIST, add: list('Track URIs to add'), position: int(0, undefined, 'Where to insert added tracks; default at the end'), remove: list('Track URIs to remove (every occurrence)'), replace_with: list('The new full list of track URIs') },
       ['playlist']
+    ),
+    annotations: CHANGE,
+  },
+  {
+    name: 'spotify_change_songs',
+    description:
+      `Adds and/or removes songs by artist and title in any playlist the user owns, or in a new one. Use it for lists you found elsewhere (charts, end-of-year lists): read and combine those yourself, then pass the songs here, at most ${MAX_SONGS} per call. skip_in leaves out songs that are already in those playlists (the target playlist is always checked). dry_run is true unless you say otherwise: show the result, then call again with dry_run false. For a new playlist of more than ${MAX_SONGS} songs, create it with the first call and pass it as playlist in the next ones.`,
+    inputSchema: obj(
+      {
+        playlist: str('An existing playlist of the user: link, URI, id or exact name'),
+        new_playlist: str('Or the name of a playlist to create'),
+        public: bool('Visibility of a new playlist; default false'),
+        add: { type: 'array', description: '{"artist":"…","title":"…"}', items: { type: 'object' } },
+        remove: { type: 'array', description: '{"artist":"…","title":"…"}: every version of it in the playlist goes', items: { type: 'object' } },
+        skip_in: list('Playlists (link, URI, id or exact name) whose songs are not added'),
+        dry_run: bool('Only report, change nothing; default true'),
+      }
     ),
     annotations: CHANGE,
   },
@@ -157,6 +175,16 @@ function artistNames(args: Record<string, unknown>, max: number): string[] {
   const names = [...new Map((v as string[]).map((a) => [a.trim().toLowerCase(), a.trim()])).values()];
   if (!names.length || names.length > max) throw new UserError(`Give between 1 and ${max} artists.`);
   return names;
+}
+
+function songs(args: Record<string, unknown>, key: string): Song[] {
+  const v = args[key] ?? [];
+  const valid = (x: unknown) => {
+    const s = x as Partial<Song> | null;
+    return !!s && typeof s.artist === 'string' && typeof s.title === 'string' && !!s.artist.trim() && !!s.title.trim() && s.artist.length <= 200 && s.title.length <= 200;
+  };
+  if (!Array.isArray(v) || v.length > MAX_SONGS || !v.every(valid)) throw new UserError(`${key} must be a list of at most ${MAX_SONGS} {"artist","title"} objects.`);
+  return (v as Song[]).map((s) => ({ artist: s.artist.trim(), title: s.title.trim() }));
 }
 
 interface Album { uri: string; name: string; release_date?: string; album_type?: string; artists?: { name: string }[] }
@@ -297,6 +325,19 @@ async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: 
       if (remove?.length) await removeItems(spotify, p.id, remove);
       if (add?.length) await addItems(spotify, p.id, add, position);
       return { id: p.id, name: p.name, url: playlistLink(p), ...(replace ? { replaced_with: replace.length } : { added: add?.length ?? 0, removed: remove?.length ?? 0 }) };
+    }
+    case 'spotify_change_songs': {
+      const target = text(args, 'playlist');
+      const newPlaylist = text(args, 'new_playlist', 100);
+      if (!target === !newPlaylist) throw new UserError('Give either playlist or new_playlist.');
+      const add = songs(args, 'add');
+      const remove = songs(args, 'remove');
+      if (!add.length && !remove.length) throw new UserError('Give songs to add or remove.');
+      const skip = args.skip_in ?? [];
+      if (!Array.isArray(skip) || skip.length > MAX_SKIP_PLAYLISTS || !skip.every((s) => typeof s === 'string' && s.trim() && s.length <= 200)) {
+        throw new UserError(`skip_in must be a list of at most ${MAX_SKIP_PLAYLISTS} playlists.`);
+      }
+      return changeSongs(deps, spotify, { playlist: target, newPlaylist, public: flag(args, 'public', false), add, remove, skipIn: skip as string[], dryRun: flag(args, 'dry_run', true) });
     }
     case 'spotify_popular_tracks': {
       const artists = artistNames(args, MAX_DIRECT_ARTISTS);

@@ -46,6 +46,10 @@ function fake(opts: { connected?: boolean; revoked?: boolean; playlists?: { id: 
     }
     if (path === 'me/playlists' && method === 'GET') return json({ items: mine, next: null });
     if (path === 'me/playlists') return json({ id: PL, name: 'new', owner: { id: 'sp-me' } });
+    if (path === `playlists/${PL}/items` && method === 'GET') {
+      return json({ next: null, items: [{ item: { uri: URI('z'), name: 'Zebra - 2011 Remaster', artists: [{ name: 'Band' }] } }] });
+    }
+    if (path === `playlists/${OTHER_PL}/items`) return json({ next: null, items: [{ track: { uri: URI('k'), name: 'Known', artists: [{ name: 'Band' }] } }] });
     if (path === `playlists/${OTHER_PL}`) return json({ id: OTHER_PL, name: 'Theirs', owner: { id: 'someone' } });
     if (path === `playlists/${PL}`) return json({ id: PL, name: 'Mine', owner: { id: 'sp-me' } });
     return json({ snapshot_id: 's' });
@@ -203,4 +207,35 @@ test('connecting links Spotify to whoever signed in, in that browser only', asyn
   assert.equal(f.tokens.size, 0);
   assert.ok('cookie' in (await finishConnect({ state: spotifyState, code: 's' }, cookies, KEY, f.deps)));
   assert.equal(f.tokens.get(ME.userId)!.sealed, `${ME.userId}:refresh-new`);
+});
+
+const song = (title: string, artist = 'Band') => ({ artist, title });
+
+test('songs are added by name, skipping what is already there, and nothing changes on a dry run', async () => {
+  const f = fake();
+  const args = { playlist: PL, add: [song('Zebra'), song('Known'), song('Fresh'), song('Fresh'), song('Nope', 'Other')], skip_in: [`spotify:playlist:${OTHER_PL}`] };
+  const dry = JSON.parse((await run(f, 'spotify_change_songs', args)).text);
+  assert.deepEqual(dry.would_add.map((s: { title: string }) => s.title), ['Fresh']);
+  assert.equal(dry.skipped_already_there.length, 3);
+  assert.equal(dry.not_found_on_spotify.length, 1);
+  assert.equal(f.writes().length, 0);
+
+  await run(f, 'spotify_change_songs', { ...args, dry_run: false });
+  assert.deepEqual(f.writes().map((c) => [c.method, JSON.parse(c.body)]), [['POST', { uris: [URI('F')] }]]);
+});
+
+test('songs are removed by name from an own playlist found by its name, also other releases of them', async () => {
+  const f = fake({ playlists: [{ id: PL, name: 'Mine', owner: { id: 'sp-me' } }] });
+  await run(f, 'spotify_change_songs', { playlist: 'Mine', remove: [song('Zebra')], dry_run: false });
+  assert.deepEqual(f.writes().map((c) => [c.method, JSON.parse(c.body)]), [['DELETE', { items: [{ uri: URI('z') }] }]]);
+});
+
+test("a new playlist is made only when not a dry run, and another person's is refused", async () => {
+  const f = fake();
+  await run(f, 'spotify_change_songs', { new_playlist: 'Year', add: [song('Fresh')] });
+  assert.equal(f.writes().length, 0);
+  await run(f, 'spotify_change_songs', { new_playlist: 'Year', add: [song('Fresh')], dry_run: false });
+  assert.deepEqual(f.writes().map((c) => c.url.pathname), ['/v1/me/playlists', `/v1/playlists/${PL}/items`]);
+  const r = await run(f, 'spotify_change_songs', { playlist: `spotify:playlist:${OTHER_PL}`, remove: [song('Known')], dry_run: false });
+  assert.match(r.text, /not your playlist/);
 });

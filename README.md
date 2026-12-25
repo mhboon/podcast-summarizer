@@ -11,7 +11,8 @@ See `ARCHITECTURE.md` for the design and `CLAUDE.md` for working conventions.
 
 ## Spotify playlist tools
 
-The same MCP server can search Spotify, manage your playlists and build playlists from a list of artists
+The same MCP server can search Spotify, manage your playlists (add and remove songs by artist and title, for example
+from an end-of-year list Claude has read) and build playlists from a list of artists
 (popular tracks from Last.fm, latest singles from MusicBrainz). Setup, once:
 
 1. **Spotify app** ([developer dashboard](https://developer.spotify.com/dashboard)): create an app for the Web API with

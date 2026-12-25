@@ -232,7 +232,10 @@ Tools `spotify_*` on the same MCP server (code in `infra/lambda/spotify/`).
 - **Sources**: Last.fm for popular tracks and MusicBrainz for latest singles, because Spotify's development mode gives
   neither. **[verify]** the February 2026 endpoints and limits against a real account: Spotify's documentation could
   not be read while this was written.
-- Not built yet: the yearlist job, and the rename to `mbo-tools`.
+- **Yearlists** are not a server job: Claude reads and combines the lists, and `spotify_change_songs` adds (or removes)
+  songs by artist and title in any playlist the person owns, new or existing, skipping what is in the playlists given in
+  `skip_in`. The server fetches no list URLs.
+- Not built yet: the rename to `mbo-tools`.
 
 ## Open points
 
