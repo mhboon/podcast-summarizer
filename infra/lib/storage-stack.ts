@@ -1,5 +1,6 @@
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as kms from 'aws-cdk-lib/aws-kms';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
 import { PREFIX, RETENTION_DAYS } from '../lambda/shared/retention';
@@ -22,6 +23,10 @@ export class PodcastSummarizerStorageStack extends Stack {
   public readonly bucket: s3.Bucket;
   public readonly jobsTable: dynamodb.Table;
   public readonly artifactsTable: dynamodb.Table;
+  public readonly spotifyTokensTable: dynamodb.Table;
+  public readonly spotifyBuildsTable: dynamodb.Table;
+  public readonly spotifyCacheTable: dynamodb.Table;
+  public readonly spotifyKey: kms.Key;
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
@@ -69,6 +74,13 @@ export class PodcastSummarizerStorageStack extends Stack {
       partitionKey: { name: 'kind', type: dynamodb.AttributeType.STRING },
       sortKey: { name: 'createdAt', type: dynamodb.AttributeType.STRING },
     });
+
+    // Spotify: one refresh token per person (encrypted with its own key, on top of the table's encryption),
+    // playlist builds, and remembered lookups. The last two expire on their own.
+    this.spotifyKey = new kms.Key(this, 'SpotifyTokenKey', { description: 'Encrypts Spotify refresh tokens', enableKeyRotation: true });
+    this.spotifyTokensTable = table('SpotifyTokensTable', 'PodcastSummarizerSpotifyTokens', 'userId');
+    this.spotifyBuildsTable = table('SpotifyBuildsTable', 'PodcastSummarizerSpotifyBuilds', 'buildId');
+    this.spotifyCacheTable = table('SpotifyCacheTable', 'PodcastSummarizerSpotifyCache', 'cacheKey');
 
     new CfnOutput(this, 'DataBucketName', { value: this.bucket.bucketName });
   }

@@ -1,7 +1,11 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
+import { UserError } from '../../../src/errors';
 import { bearerToken, ctxFromToken } from './auth';
 import type { Deps } from './deps';
-import { consentPage, errorPage } from './consent';
+import { connectedPage, consentPage, errorPage } from './consent';
+import { afterLogin, finishConnect, isConnectState, startConnect } from '../spotify/connect';
+import type { SpotifyDeps } from '../spotify/deps';
+import { isSpotifyTool, runSpotifyTool, SPOTIFY_TOOLS } from '../spotify/tools';
 import { answerConsent, authorizationServerMetadata, COOKIE_SECONDS, cookieName, finishSignIn, hashNonce, clientTokenAnswer, protectedResourceMetadata, registerClient, startAuthorize, tokenRequest } from './oauth';
 import { handleBatch, MAX_BATCH, type Backend } from './protocol';
 import { runTool, TOOLS } from './tools';
@@ -50,8 +54,14 @@ const clearBinding = (name: string) => `${name}=; ${ATTRS}; Max-Age=0`;
 /** The sign-in cookies this browser sent (name -> value). */
 const readCookies = (event: APIGatewayProxyEventV2): Record<string, string> =>
   Object.fromEntries((event.cookies ?? []).map((c) => c.trim()).filter((c) => c.startsWith('__Host-mcp_tx_') && c.includes('=')).map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
+/** Only messages meant for the person reach the page; anything else goes to the log without its details. */
+const connectFailed = (e: unknown) => {
+  if (!(e instanceof UserError)) console.error('spotify connect failed', e instanceof Error ? e.name : 'unknown error');
+  return html(500, errorPage(e instanceof UserError ? e.message : 'Something went wrong. Please open the connect link again.'));
+};
+
 /** All routes. `key` supplies the secret that signs client ids, consent requests and sign-in state. */
-export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Buffer>, deps: Deps): Promise<APIGatewayProxyResultV2> {
+export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Buffer>, deps: Deps, spotify?: SpotifyDeps): Promise<APIGatewayProxyResultV2> {
   const base = env('MCP_BASE');
   const cognito = { base: env('COGNITO_BASE'), clientId: env('MCP_CLIENT_ID'), callback: `${base}/callback` };
   const method = event.requestContext.http.method;
@@ -93,8 +103,31 @@ export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Bu
     // Cancel: this sign-in's cookie is cleared.
     return redirect(r.location, [r.allowed ? setBinding(r.nonce) : clearBinding(r.cookie)]);
   }
+  // --- connecting Spotify: Cognito sign-in first, then Spotify (see lambda/spotify/connect.ts)
+  if (spotify && method === 'GET' && path === '/spotify/connect') {
+    const r = startConnect(await key(), cognito);
+    return redirect(r.location, [setBinding(r.nonce)]);
+  }
+  if (spotify && method === 'GET' && path === '/spotify/callback') {
+    try {
+      const r = await finishConnect(event.queryStringParameters ?? {}, readCookies(event), await key(), spotify);
+      return 'error' in r ? html(400, errorPage(r.error)) : html(200, connectedPage(), [clearBinding(r.cookie)]);
+    } catch (e) {
+      return connectFailed(e);
+    }
+  }
   if (method === 'GET' && path === '/callback') {
-    const r = finishSignIn(event.queryStringParameters ?? {}, await key(), readCookies(event));
+    const query = event.queryStringParameters ?? {};
+    // Cognito knows one return address, so its answer for connecting Spotify arrives here too.
+    if (spotify && isConnectState(query.state, await key())) {
+      try {
+        const step = await afterLogin(query, readCookies(event), await key(), cognito, spotify);
+        return 'error' in step ? html(400, errorPage(step.error)) : redirect(step.location, [setBinding(step.nonce)]);
+      } catch (e) {
+        return connectFailed(e);
+      }
+    }
+    const r = finishSignIn(query, await key(), readCookies(event));
     return 'error' in r ? html(400, errorPage(r.error)) : redirect(r.location, [clearBinding(r.cookie)]);
   }
   if (method === 'POST' && path === '/token') {
@@ -126,7 +159,10 @@ export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Bu
     } catch {
       return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
-    const backend: Backend = { tools: TOOLS, callTool: (name, args) => runTool(ctx, name, args, deps) };
+    const backend: Backend = {
+      tools: spotify ? [...TOOLS, ...SPOTIFY_TOOLS] : TOOLS,
+      callTool: (name, args) => (spotify && isSpotifyTool(name) ? runSpotifyTool(ctx, name, args, spotify) : runTool(ctx, name, args, deps)),
+    };
     const messages = Array.isArray(message) ? message : [message];
     if (messages.length === 0) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
     const batch = await handleBatch(messages, backend, 'podcast-summarizer');
