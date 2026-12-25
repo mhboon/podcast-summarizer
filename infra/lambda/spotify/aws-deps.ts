@@ -42,7 +42,7 @@ export function spotifyAwsDeps(): SpotifyDeps {
 
   return {
     app: async () => ({ clientId: await secret(PARAMETERS.clientId), clientSecret: await secret(PARAMETERS.clientSecret) }),
-    lastfmKey: () => secret(PARAMETERS.lastfmKey),
+    listenbrainzToken: () => secret(PARAMETERS.listenbrainzToken),
     async seal(userId, text) {
       const r = await kms.send(new EncryptCommand({ KeyId: env('SPOTIFY_KEY_ID'), Plaintext: Buffer.from(text, 'utf8'), EncryptionContext: { userId } }));
       return Buffer.from(r.CiphertextBlob!).toString('base64');

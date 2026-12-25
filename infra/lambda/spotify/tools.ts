@@ -107,7 +107,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   },
   {
     name: 'spotify_popular_tracks',
-    description: `Each artist's most popular tracks (from Last.fm) and optionally their latest single (MusicBrainz), with Spotify URIs. At most ${MAX_DIRECT_ARTISTS} artists per call; for more, use spotify_build_playlist with dry_run.`,
+    description: `Each artist's most popular tracks (from ListenBrainz) and optionally their latest single (MusicBrainz), with Spotify URIs. At most ${MAX_DIRECT_ARTISTS} artists per call; for more, use spotify_build_playlist with dry_run.`,
     inputSchema: obj(
       { artists: list('Exact artist names'), per_artist: int(1, 5, 'Popular tracks per artist, default 3'), latest_single: bool('Also the latest single; default false'), skip_versions: bool('Skip live, remix, edit and similar titles; default true') },
       ['artists']
@@ -377,7 +377,7 @@ async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: 
       const buildId = randomUUID();
       await deps.putBuild({ buildId, userId: ctx.userId, status: 'queued', createdAt: new Date().toISOString(), startedAt: nowS, params, done: 0, picks: [], notes: [], expiresAt: nowS + 7 * 86400 });
       await deps.startBuild(buildId);
-      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 4 : 2)) / 60)} minute(s). Follow it with spotify_get_build.` };
+      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 6 : 4)) / 60)} minute(s). Follow it with spotify_get_build.` };
     }
     default:
       throw new UserError('Unknown tool.');

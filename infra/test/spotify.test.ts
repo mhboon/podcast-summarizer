@@ -16,7 +16,7 @@ const PL = 'P'.repeat(22);
 const OTHER_PL = 'O'.repeat(22);
 const URI = (c: string) => `spotify:track:${c.repeat(22)}`;
 
-interface Call { method: string; url: URL; body: string }
+interface Call { method: string; url: URL; body: string; auth: string | null }
 
 function fake(opts: { connected?: boolean; revoked?: boolean; playlists?: { id: string; name: string; owner: { id: string } }[] } = {}) {
   const tokens = new Map<string, TokenRecord>();
@@ -33,7 +33,7 @@ function fake(opts: { connected?: boolean; revoked?: boolean; playlists?: { id: 
       return opts.revoked ? json({ error: 'invalid_grant' }, 400) : json({ access_token: 'access', expires_in: 3600, refresh_token: 'refresh-new' });
     }
     if (url.host === 'login.example') return json({ access_token: 'cognito-access' });
-    if (url.host === 'ws.audioscrobbler.com') return json({ toptracks: { track: [{ name: 'Hit (Live)' }, { name: 'Hit' }] } });
+    if (url.host === 'api.listenbrainz.org') return json([{ recording_name: 'Hit (Live)' }, { recording_name: 'Hit' }, { recording_name: 'HIT' }]);
     if (url.host === 'musicbrainz.org') {
       return url.pathname.endsWith('/artist')
         ? json({ artists: [{ id: 'a', name: 'Band', score: 100 }] })
@@ -58,7 +58,7 @@ function fake(opts: { connected?: boolean; revoked?: boolean; playlists?: { id: 
 
   const deps: SpotifyDeps = {
     app: async () => ({ clientId: 'spotify-client', clientSecret: 'spotify-secret' }),
-    lastfmKey: async () => 'lastfm-key',
+    listenbrainzToken: async () => 'lb-token',
     seal: async (user, text) => `${user}:${text}`,
     open: async (user, sealed) => {
       assert.ok(sealed.startsWith(`${user}:`), 'a token only opens for its owner');
@@ -76,7 +76,7 @@ function fake(opts: { connected?: boolean; revoked?: boolean; playlists?: { id: 
     fetch: async (input, init) => {
       const url = new URL(String(input));
       const method = init?.method ?? 'GET';
-      calls.push({ method, url, body: String(init?.body ?? '') });
+      calls.push({ method, url, body: String(init?.body ?? ''), auth: new Headers(init?.headers).get('authorization') });
       return respond(method, url);
     },
     sleep: async () => undefined,
@@ -146,6 +146,21 @@ test('popular tracks skip live versions and add the newest single', async () => 
   const f = fake();
   const r = await run(f, 'spotify_popular_tracks', { artists: ['Band'], per_artist: 1, latest_single: true });
   assert.deepEqual(JSON.parse(r.text).picks.map((p: { title: string; kind: string }) => [p.title, p.kind]), [['Hit', 'popular'], ['New', 'latest']]);
+});
+
+test('ListenBrainz gets the token and the MusicBrainz id, and the artist is looked up once', async () => {
+  const f = fake();
+  await run(f, 'spotify_popular_tracks', { artists: ['Band'], latest_single: true });
+  const lb = f.calls.filter((c) => c.url.host === 'api.listenbrainz.org');
+  assert.deepEqual(lb.map((c) => [c.url.pathname, c.auth]), [['/1/popularity/top-recordings-for-artist/a', 'Token lb-token']]);
+  assert.equal(f.calls.filter((c) => c.url.pathname.endsWith('/ws/2/artist')).length, 1);
+});
+
+test('an artist MusicBrainz does not know is noted once, and ListenBrainz is not asked', async () => {
+  const f = fake();
+  const r = await run(f, 'spotify_popular_tracks', { artists: ['Nobody'], latest_single: true });
+  assert.deepEqual(JSON.parse(r.text).notes, ['Nobody: no exact artist on MusicBrainz']);
+  assert.ok(!f.calls.some((c) => c.url.host === 'api.listenbrainz.org'));
 });
 
 async function build(f: ReturnType<typeof fake>, args: Record<string, unknown>) {

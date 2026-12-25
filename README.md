@@ -19,15 +19,15 @@ connector in Claude and add it again with `https://<new domain>/mcp`, and update
 
 The same MCP server can search Spotify, manage your playlists (add and remove songs by artist and title, for example
 from an end-of-year list Claude has read) and build playlists from a list of artists
-(popular tracks from Last.fm, latest singles from MusicBrainz). Setup, once:
+(popular tracks from ListenBrainz, latest singles from MusicBrainz). Setup, once:
 
 1. **Spotify app** ([developer dashboard](https://developer.spotify.com/dashboard)): create an app for the Web API with
    redirect URI `https://<MCP_DOMAIN>/spotify/callback`. Under User Management, add every Spotify account that will
    connect. In development mode the app owner needs Premium and the number of users is small (5 as of 2026).
-2. **Last.fm API key**: [create one](https://www.last.fm/api/account/create).
+2. **ListenBrainz token** (free): sign in and copy it from [your settings](https://listenbrainz.org/settings/).
 3. **SSM parameters** (type `SecureString`, region eu-west-1; the console keeps them out of your shell history):
    `/podcast-summarizer/spotify/client-id`, `/podcast-summarizer/spotify/client-secret`,
-   `/podcast-summarizer/lastfm/api-key`.
+   `/podcast-summarizer/listenbrainz/token`.
 4. **Connect** (each member): open `https://<MCP_DOMAIN>/spotify/connect`, sign in, allow. Spotify ends the connection
    after 6 months; the tools then give the link again.
 

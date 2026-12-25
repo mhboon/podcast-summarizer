@@ -31,6 +31,10 @@ export async function resolveTrack(deps: SpotifyDeps, spotify: Spotify, artist: 
 export async function picksFor(deps: SpotifyDeps, spotify: Spotify, artist: string, opts: PickOptions): Promise<{ picks: Pick[]; notes: string[] }> {
   const picks: Pick[] = [];
   const notes: string[] = [];
+  // Both sources look the artist up, so they can have the same thing to say.
+  const note = (text?: string) => {
+    if (text && !notes.includes(`${artist}: ${text}`)) notes.push(`${artist}: ${text}`);
+  };
   const add = async (title: string, kind: Pick['kind']) => {
     if (picks.some((p) => p.title.toLowerCase() === title.toLowerCase())) return;
     const uri = await resolveTrack(deps, spotify, artist, title);
@@ -39,12 +43,12 @@ export async function picksFor(deps: SpotifyDeps, spotify: Spotify, artist: stri
   };
 
   const popular = await popularTitles(deps, artist, opts.perArtist, opts.skipVersions);
-  if (!popular.length) notes.push(`${artist}: not on Last.fm`);
-  for (const title of popular) await add(title, 'popular');
+  note(popular.note);
+  for (const title of popular.titles) await add(title, 'popular');
 
   if (opts.latestSingle) {
     const latest = await latestSingle(deps, artist, opts.skipVersions);
-    if (latest.note) notes.push(`${artist}: ${latest.note}`);
+    note(latest.note);
     if (latest.title) await add(latest.title, 'latest');
   }
   return { picks, notes };

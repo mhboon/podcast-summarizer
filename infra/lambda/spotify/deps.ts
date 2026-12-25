@@ -52,7 +52,7 @@ export interface Build {
 export interface SpotifyDeps {
   /** The Spotify app's credentials; throws a UserError when the server has not been given them. */
   app(): Promise<SpotifyApp>;
-  lastfmKey(): Promise<string>;
+  listenbrainzToken(): Promise<string>;
   /** Encrypts for one person: the result can only be opened with the same userId. */
   seal(userId: string, text: string): Promise<string>;
   open(userId: string, sealed: string): Promise<string>;
