@@ -23,7 +23,7 @@ export const domain = readDomainConfig({ env: process.env, context: (k) => app.n
 // stackName() in lib/naming.ts so it always starts with "PodcastSummarizer".
 const authName = stackName('Auth');
 assertOwnStackName(authName);
-const auth = new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain });
+const auth = new PodcastSummarizerAuthStack(app, authName, { env, mcpDomain: domain?.mcpDomain, authDomainSeed: domain?.authDomainSeed });
 
 const storageName = stackName('Storage');
 assertOwnStackName(storageName);

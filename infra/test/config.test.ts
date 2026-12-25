@@ -37,3 +37,8 @@ test('the MCP domain must be inside the zone', () => {
 test('empty strings count as unset', () => {
   assert.equal(readDomainConfig(src({ HOSTED_ZONE_ID: '', HOSTED_ZONE_NAME: '', MCP_DOMAIN: '' })), undefined);
 });
+
+test('the sign-in seed is passed on when set', () => {
+  const c = readDomainConfig(src({ HOSTED_ZONE_ID: 'Z1', HOSTED_ZONE_NAME: 'example.org', MCP_DOMAIN: 'mcp.tools.example.org', AUTH_DOMAIN_SEED: 'podcast.example.org' }));
+  assert.equal(c?.authDomainSeed, 'podcast.example.org');
+});

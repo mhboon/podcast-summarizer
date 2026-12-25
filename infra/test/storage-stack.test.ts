@@ -55,10 +55,10 @@ test('the lifecycle rules and the shared retention constants agree', () => {
   assert.equal(byId.audio.Prefix, PREFIX.audio);
 });
 
-test('both tables are on-demand, point-in-time recoverable, deletion protected, kept, and expire items with expiresAt', () => {
+test('all tables are on-demand, point-in-time recoverable, deletion protected, kept, and expire items with expiresAt', () => {
   const t = synth();
-  t.resourceCountIs('AWS::DynamoDB::Table', 2);
-  for (const name of ['PodcastSummarizerJobs', 'PodcastSummarizerArtifacts']) {
+  t.resourceCountIs('AWS::DynamoDB::Table', 5);
+  for (const name of ['PodcastSummarizerJobs', 'PodcastSummarizerArtifacts', 'PodcastSummarizerSpotifyTokens', 'PodcastSummarizerSpotifyBuilds', 'PodcastSummarizerSpotifyCache']) {
     t.hasResourceProperties('AWS::DynamoDB::Table', {
       TableName: name,
       BillingMode: 'PAY_PER_REQUEST',
@@ -74,6 +74,12 @@ test('both tables are on-demand, point-in-time recoverable, deletion protected, 
 test('table names carry the app prefix, so they cannot collide with other apps in the account', () => {
   const names = Object.values(synth().findResources('AWS::DynamoDB::Table')).map((r) => (r as { Properties: { TableName: string } }).Properties.TableName);
   for (const n of names) assert.ok(n.startsWith('PodcastSummarizer'), n);
+});
+
+test('Spotify refresh tokens have their own rotating key, kept when the stack goes', () => {
+  const t = synth();
+  t.hasResourceProperties('AWS::KMS::Key', { EnableKeyRotation: true });
+  t.hasResource('AWS::KMS::Key', { DeletionPolicy: 'Retain' });
 });
 
 test('jobs can be listed per person, newest first', () => {

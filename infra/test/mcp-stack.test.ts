@@ -22,21 +22,22 @@ function synth() {
 
 test('logs are kept for a month, not forever', () => {
   const t = synth();
-  t.resourceCountIs('AWS::Logs::LogGroup', 1);
-  t.hasResourceProperties('AWS::Logs::LogGroup', { RetentionInDays: 30 });
+  t.resourceCountIs('AWS::Logs::LogGroup', 2);
+  t.allResourcesProperties('AWS::Logs::LogGroup', { RetentionInDays: 30 });
 });
 
 test('the stack name is ours', () => assert.doesNotThrow(() => assertOwnStackName(stackName('Mcp'))));
 
-test('one Lambda with the settings it needs, and no secret in its environment', () => {
+test('the MCP Lambda has the settings it needs, and no secret in its environment', () => {
   const t = synth();
   t.hasResourceProperties('AWS::Lambda::Function', {
     Runtime: 'nodejs22.x',
     Timeout: 25,
     Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', STATE_MACHINE_ARN: Match.anyValue(), AUDIO_FUNCTION: Match.anyValue(), JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
   });
-  const fn = Object.values(t.findResources('AWS::Lambda::Function')).find((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { Environment: { Variables: Record<string, unknown> } } };
-  const keys = Object.keys(fn.Properties.Environment.Variables).filter((k) => !k.startsWith('AWS_'));
+  const fn = Object.values(t.findResources('AWS::Lambda::Function')).find((r) => 'SIGNING_SECRET_ARN' in ((r as { Properties: { Environment?: { Variables: object } } }).Properties.Environment?.Variables ?? {})) as { Properties: { Environment: { Variables: Record<string, unknown> } } };
+  // SPOTIFY_KEY_ID names a KMS key; it is not one.
+  const keys = Object.keys(fn.Properties.Environment.Variables).filter((k) => !k.startsWith('AWS_') && k !== 'SPOTIFY_KEY_ID');
   assert.ok(!keys.some((k) => /SECRET$|PASSWORD|KEY$/.test(k) && !/ARN$/.test(k)), keys.join());
 });
 
@@ -61,23 +62,25 @@ test('the Lambda may read jobs and create or update them, read and update artifa
   // nothing can write to or delete from the bucket, delete anything in the tables, or touch Cognito beyond one lookup
   for (const a of actions) {
     assert.ok(!/^s3:(Put|Delete)/.test(a), a);
-    assert.ok(!/DeleteItem|BatchWriteItem|DeleteTable/.test(a), a);
+    assert.ok(!/BatchWriteItem|DeleteTable/.test(a), a);
     assert.ok(!a.startsWith('cognito-idp:') || a === 'cognito-idp:AdminGetUser', a);
     assert.notEqual(a, '*');
   }
+  // the one thing that may be deleted is a Spotify token Spotify has revoked
+  for (const s of statements.filter((x) => [x.Action].flat().includes('dynamodb:DeleteItem'))) assert.match(JSON.stringify(s.Resource), /SpotifyTokensTable/);
   assert.ok(actions.includes('cognito-idp:AdminGetUser'));
   assert.ok(actions.includes('dynamodb:UpdateItem'), 'speaker names can be saved');
-  // creating items is for jobs only: never in the shared artifacts table
+  // creating items is for jobs and the Spotify tables only: never in the shared artifacts table
   const puts = statements.filter((s) => [s.Action].flat().includes('dynamodb:PutItem'));
-  assert.ok(puts.length >= 1, 'jobs can be created');
+  assert.ok(puts.some((s) => JSON.stringify(s.Resource).includes('JobsTable')), 'jobs can be created');
   for (const s of puts) {
-    assert.ok(JSON.stringify(s.Resource).includes('JobsTable'), 'PutItem is on the jobs table');
+    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table/);
     assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
   }
   // it may start the audio function (and only that one), and read generated audio and source audio (to link and to check it is there)
   const invokes = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('lambda:')));
-  assert.equal(invokes.length, 1);
-  assert.deepEqual([invokes[0].Action].flat(), ['lambda:InvokeFunction']);
+  assert.equal(invokes.length, 2); // the audio function and the playlist worker
+  for (const s of invokes) assert.deepEqual([s.Action].flat(), ['lambda:InvokeFunction']);
   assert.ok(!JSON.stringify(invokes[0].Resource).includes('*') || JSON.stringify(invokes[0].Resource).includes('Fn::GetAtt') || JSON.stringify(invokes[0].Resource).includes('Fn::ImportValue'));
   const s3Reads = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))));
   assert.match(s3Reads, /generated\/\*/);
@@ -87,6 +90,18 @@ test('the Lambda may read jobs and create or update them, read and update artifa
   assert.deepEqual([...new Set(sfnActions)], ['states:StartExecution']);
   const s3Resources = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))).map((s) => s.Resource));
   assert.ok(s3Resources.includes('/transcripts/*'), 'bucket reads are limited to the transcripts prefix');
+});
+
+test('parameters and the key are limited to the Spotify ones', () => {
+  const t = synth();
+  const statements = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((p) => (p as { Properties: { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }).Properties.PolicyDocument.Statement);
+  const ssm = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('ssm:')));
+  assert.equal(ssm.length, 2);
+  for (const s of ssm) {
+    assert.deepEqual([s.Action].flat(), ['ssm:GetParameter']);
+    assert.equal([s.Resource].flat().length, 3);
+    assert.match(JSON.stringify(s.Resource), /parameter\/podcast-summarizer\//);
+  }
 });
 
 test('no secret value, and no account id other than the made-up test one, is in the template', () => {

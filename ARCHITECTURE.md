@@ -42,7 +42,7 @@ Order: hardened managed service, then Lambda, then containers (Fargate), then EC
 | Steps: resolve, fetch, ingest, MCP handler | Lambda (Node 22, TypeScript) | Lambda |
 | Audio assembly | Lambda with an ffmpeg layer, async invoke | Lambda (container image only if the layer is too big) |
 | Storage | S3; one DynamoDB table per entity (tasklister convention) | managed |
-| Secrets | Secrets Manager (OAuth signing secret; later Spotify credentials) | managed |
+| Secrets | Secrets Manager (OAuth signing secret); SSM `SecureString` (Spotify client id and secret, Last.fm key) | managed |
 | Events | EventBridge (Transcribe job state change resumes the workflow) | managed |
 
 ## Engine decision: Transcribe, with evidence
@@ -214,7 +214,28 @@ As in tasklister, with SHA-pinned actions:
 7. `create_audio` and the ffmpeg layer.
 8. Skill (`SKILL.md`).
 9. Deploy workflow and the one-time OIDC stack, then first deploy **only on your go-ahead**.
-10. Phase 2: Spotify.
+10. Phase 2: Spotify (see below).
+
+## Spotify playlist tools
+
+Tools `spotify_*` on the same MCP server (code in `infra/lambda/spotify/`).
+
+- **Connecting** uses two routes. `/spotify/connect` first signs the person in with Cognito in that browser (the answer
+  comes back on `/callback`, the only address Cognito knows), then sends them to Spotify; `/spotify/callback` stores the
+  refresh token. Both legs are bound to the browser by a cookie, so a link made by someone else is useless.
+- **Tokens**: one item per Cognito `sub` in `PodcastSummarizerSpotifyTokens`, encrypted with a dedicated KMS key with the
+  `sub` as encryption context. Access tokens are kept in memory only. `invalid_grant` deletes the item.
+- **Writes** only touch playlists the connected account owns; a build writes nothing unless `dry_run` is false, and
+  overwrites an existing playlist only with `replace_existing`.
+- **Builds** run in a worker Lambda (10 minutes, no retries) because MusicBrainz allows about one request per second.
+  Lookups are cached in `PodcastSummarizerSpotifyCache`, so a second run is quick.
+- **Sources**: Last.fm for popular tracks and MusicBrainz for latest singles, because Spotify's development mode gives
+  neither. **[verify]** the February 2026 endpoints and limits against a real account: Spotify's documentation could
+  not be read while this was written.
+- **Yearlists** are not a server job: Claude reads and combines the lists, and `spotify_change_songs` adds (or removes)
+  songs by artist and title in any playlist the person owns, new or existing, skipping what is in the playlists given in
+  `skip_in`. The server fetches no list URLs.
+- Not built yet: the rename to `mbo-tools`.
 
 ## Open points
 

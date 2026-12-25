@@ -12,6 +12,7 @@ import * as targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 import { PREFIX } from '../lambda/shared/retention';
+import { PARAMETERS } from '../lambda/spotify/parameters';
 import type { PodcastSummarizerAuthStack } from './auth-stack';
 import type { PodcastSummarizerPipelineStack } from './pipeline-stack';
 import type { PodcastSummarizerStorageStack } from './storage-stack';
@@ -44,6 +45,26 @@ export class PodcastSummarizerMcpStack extends Stack {
       generateSecretString: { passwordLength: 64, excludePunctuation: true },
     });
 
+    const spotifyEnv = {
+      JOBS_TABLE: storage.jobsTable.tableName,
+      MCP_BASE: `https://${mcpDomain}`,
+      SPOTIFY_TOKENS_TABLE: storage.spotifyTokensTable.tableName,
+      SPOTIFY_BUILDS_TABLE: storage.spotifyBuildsTable.tableName,
+      SPOTIFY_CACHE_TABLE: storage.spotifyCacheTable.tableName,
+      SPOTIFY_KEY_ID: storage.spotifyKey.keyArn,
+    };
+
+    // Playlist builds are slow (MusicBrainz allows about one request per second), so they run on their own.
+    const worker = new NodejsFunction(this, 'SpotifyWorkerFn', {
+      entry: path.join(__dirname, '../lambda/spotify/worker.ts'),
+      runtime: lambda.Runtime.NODEJS_22_X,
+      timeout: Duration.minutes(10),
+      memorySize: 256,
+      retryAttempts: 0,
+      logGroup: new logs.LogGroup(this, 'SpotifyWorkerLogs', { retention: logs.RetentionDays.ONE_MONTH }),
+      environment: spotifyEnv,
+    });
+
     const fn = new NodejsFunction(this, 'McpFn', {
       entry: path.join(__dirname, '../lambda/mcp/index.ts'),
       runtime: lambda.Runtime.NODEJS_22_X,
@@ -51,15 +72,15 @@ export class PodcastSummarizerMcpStack extends Stack {
       memorySize: 512,
       logGroup: new logs.LogGroup(this, 'McpLogs', { retention: logs.RetentionDays.ONE_MONTH }),
       environment: {
-        JOBS_TABLE: storage.jobsTable.tableName,
         ARTIFACTS_TABLE: storage.artifactsTable.tableName,
         DATA_BUCKET: storage.bucket.bucketName,
+        ...spotifyEnv,
+        SPOTIFY_WORKER_FUNCTION: worker.functionName,
         STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
         AUDIO_FUNCTION: pipeline.audioFn.functionName,
         USER_POOL_ID: auth.userPool.userPoolId,
         MCP_CLIENT_ID: auth.mcpClient.userPoolClientId,
         COGNITO_BASE: auth.authBaseUrl,
-        MCP_BASE: `https://${mcpDomain}`,
         SIGNING_SECRET_ARN: signingSecret.secretArn,
       },
     });
@@ -80,6 +101,18 @@ export class PodcastSummarizerMcpStack extends Stack {
     signingSecret.grantRead(fn);
     // To read the account behind a token (the access token has no e-mail address) and see if it is still enabled.
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:AdminGetUser'], resources: [auth.userPool.userPoolArn] }));
+
+    // Spotify, for both functions: tokens (including removing one Spotify has revoked), builds, the lookup cache,
+    // the key, and the three parameters holding the app's credentials and the Last.fm key.
+    const parameterArns = Object.values(PARAMETERS).map((name) => this.formatArn({ service: 'ssm', resource: 'parameter', resourceName: name.slice(1) }));
+    for (const f of [fn, worker]) {
+      storage.spotifyTokensTable.grant(f, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
+      storage.spotifyBuildsTable.grant(f, 'dynamodb:GetItem', 'dynamodb:PutItem');
+      storage.spotifyCacheTable.grant(f, 'dynamodb:GetItem', 'dynamodb:PutItem');
+      storage.spotifyKey.grant(f, 'kms:Encrypt', 'kms:Decrypt');
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: parameterArns }));
+    }
+    worker.grantInvoke(fn);
 
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: props.hostedZoneId, zoneName: props.zoneName });
     const certificate = new acm.Certificate(this, 'McpCertificate', { domainName: mcpDomain, validation: acm.CertificateValidation.fromDns(zone) });

@@ -9,6 +9,28 @@ npm test && npm run lint && npm run build
 
 See `ARCHITECTURE.md` for the design and `CLAUDE.md` for working conventions.
 
+## Changing the domain
+
+Set the `MCP_DOMAIN` variable to the new name (inside the same zone) and `AUTH_DOMAIN_SEED` to the **old** one, which
+keeps Cognito's sign-in address (changing that fails the deploy). Then run the Deploy workflow. Afterwards remove the
+connector in Claude and add it again with `https://<new domain>/mcp`, and update the Spotify app's redirect URI.
+
+## Spotify playlist tools
+
+The same MCP server can search Spotify, manage your playlists (add and remove songs by artist and title, for example
+from an end-of-year list Claude has read) and build playlists from a list of artists
+(popular tracks from Last.fm, latest singles from MusicBrainz). Setup, once:
+
+1. **Spotify app** ([developer dashboard](https://developer.spotify.com/dashboard)): create an app for the Web API with
+   redirect URI `https://<MCP_DOMAIN>/spotify/callback`. Under User Management, add every Spotify account that will
+   connect. In development mode the app owner needs Premium and the number of users is small (5 as of 2026).
+2. **Last.fm API key**: [create one](https://www.last.fm/api/account/create).
+3. **SSM parameters** (type `SecureString`, region eu-west-1; the console keeps them out of your shell history):
+   `/podcast-summarizer/spotify/client-id`, `/podcast-summarizer/spotify/client-secret`,
+   `/podcast-summarizer/lastfm/api-key`.
+4. **Connect** (each member): open `https://<MCP_DOMAIN>/spotify/connect`, sign in, allow. Spotify ends the connection
+   after 6 months; the tools then give the link again.
+
 ## Deploying (one-time setup, then on every merge)
 
 Every merge to `main` deploys, after the checks pass (documentation and skill changes are skipped; the workflow can

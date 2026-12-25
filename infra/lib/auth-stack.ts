@@ -7,6 +7,8 @@ import { MEMBERS_GROUP } from '../lambda/mcp/auth';
 export interface AuthStackProps extends StackProps {
   /** The MCP server's domain. Without it only the pool exists; the sign-in page and MCP client need the domain. */
   mcpDomain?: string;
+  /** What the sign-in address is derived from; default the MCP domain (see DomainConfig.authDomainSeed). */
+  authDomainSeed?: string;
 }
 
 /**
@@ -40,8 +42,8 @@ export class PodcastSummarizerAuthStack extends Stack {
     });
 
     if (props.mcpDomain) {
-      // Cognito's own sign-in page, on a prefix named after a hash of the MCP domain: unique, and nothing personal in it.
-      const prefix = `podcast-summarizer-${createHash('sha256').update(props.mcpDomain).digest('hex').slice(0, 8)}`;
+      // Cognito's own sign-in page, on a prefix named after a hash of the (first) MCP domain: unique, and nothing personal in it.
+      const prefix = `mbo-tools-${createHash('sha256').update(props.authDomainSeed ?? props.mcpDomain).digest('hex').slice(0, 8)}`;
       this.authBaseUrl = this.userPool.addDomain('AuthDomain', { cognitoDomain: { domainPrefix: prefix } }).baseUrl();
       // One return address: the MCP server's own /callback, which passes people on to the client they came from.
       this.mcpClient = this.userPool.addClient('McpClient', {
