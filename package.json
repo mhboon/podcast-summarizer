@@ -21,8 +21,8 @@
     ]
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.100.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "fast-xml-parser": "^5.12.1",
     "zod": "^4.6.7"
   },
@@ -31,10 +31,10 @@
     "@types/node": "^26.6.6",
     "eslint": "^10.14.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "tsx": "^4.23.15",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.72.1"
+    "lint-staged": "^17.7.1",
+    "tsx": "^4.23.16",
+    "typescript": "~7.1.2",
+    "typescript-eslint": "^8.77.0"
   },
   "allowScripts": {
     "esbuild@0.28.2": true
