@@ -28,6 +28,14 @@ const ADD = { readOnlyHint: false, destructiveHint: false, idempotentHint: false
 const CHANGE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
 const PLAYLIST = str('Playlist id, spotify:playlist:… URI or open.spotify.com link');
 
+/** Sent to the client when it connects. */
+export const SPOTIFY_INSTRUCTIONS =
+  'Spotify: work in batches, never one song or one artist at a time when a batch will do. ' +
+  `Songs known by artist and title: collect them all first, then call spotify_change_songs with up to ${MAX_SONGS} per call. It finds them on Spotify itself, so do not search for each one first. ` +
+  `Track URIs: pass up to ${MAX_URIS} in one spotify_edit_playlist_tracks or spotify_create_playlist call. ` +
+  `More than ${MAX_DIRECT_ARTISTS} artists: one spotify_build_playlist call with all of them (up to ${MAX_BUILD_ARTISTS}), not repeated spotify_popular_tracks calls. ` +
+  'Changes are previewed first: show the user the dry run, then repeat the same call with dry_run false.';
+
 export const SPOTIFY_TOOLS: ToolDef[] = [
   {
     name: 'spotify_status',
@@ -37,7 +45,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   },
   {
     name: 'spotify_search',
-    description: 'Searches the Spotify catalog for tracks, artists or albums. Returns at most 10 per call; use offset for more.',
+    description: 'Searches the Spotify catalog for tracks, artists or albums, to explore or to pick between versions. Returns at most 10 per call; use offset for more. To put known songs in a playlist, do not search one by one: give them all to spotify_change_songs.',
     inputSchema: obj({ query: str('Search text; Spotify filters such as artist:, year:2025 or genre: work'), type: { type: 'string', enum: ['track', 'artist', 'album'], description: 'Default track' }, offset: int(0, 1000, 'Default 0') }, ['query']),
     annotations: READ,
   },
@@ -61,7 +69,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   },
   {
     name: 'spotify_create_playlist',
-    description: 'Creates a playlist on the user\'s account, private unless public is true, optionally with tracks.',
+    description: 'Creates a playlist on the user\'s account, private unless public is true. Give all its tracks in this one call.',
     inputSchema: obj({ name: str('Playlist name'), description: str('Optional'), public: bool('Default false'), uris: list('Track URIs to put in it') }, ['name']),
     annotations: ADD,
   },
@@ -73,7 +81,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   },
   {
     name: 'spotify_edit_playlist_tracks',
-    description: "Changes the tracks of one of the user's own playlists: add and/or remove, or replace_with to set the whole list (the old tracks are gone). Confirm with the user before removing or replacing.",
+    description: "Changes the tracks of one of the user's own playlists: add and/or remove, or replace_with to set the whole list (the old tracks are gone). Put all changes in one call. Confirm with the user before removing or replacing.",
     inputSchema: obj(
       { playlist: PLAYLIST, add: list('Track URIs to add'), position: int(0, undefined, 'Where to insert added tracks; default at the end'), remove: list('Track URIs to remove (every occurrence)'), replace_with: list('The new full list of track URIs') },
       ['playlist']
@@ -83,7 +91,7 @@ export const SPOTIFY_TOOLS: ToolDef[] = [
   {
     name: 'spotify_change_songs',
     description:
-      `Adds and/or removes songs by artist and title in any playlist the user owns, or in a new one. Use it for lists you found elsewhere (charts, end-of-year lists): read and combine those yourself, then pass the songs here, at most ${MAX_SONGS} per call. skip_in leaves out songs that are already in those playlists (the target playlist is always checked). dry_run is true unless you say otherwise: show the result, then call again with dry_run false. For a new playlist of more than ${MAX_SONGS} songs, create it with the first call and pass it as playlist in the next ones.`,
+      `Adds and/or removes songs by artist and title in any playlist the user owns, or in a new one. Use it for lists you found elsewhere (charts, end-of-year lists): read and combine those yourself, then pass the songs here in as few calls as possible, ${MAX_SONGS} per call; it does the searching. skip_in leaves out songs that are already in those playlists (the target playlist is always checked). dry_run is true unless you say otherwise: show the result, then call again with dry_run false. For a new playlist of more than ${MAX_SONGS} songs, create it with the first call and pass it as playlist in the next ones.`,
     inputSchema: obj(
       {
         playlist: str('An existing playlist of the user: link, URI, id or exact name'),

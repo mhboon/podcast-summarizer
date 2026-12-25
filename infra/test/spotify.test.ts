@@ -4,7 +4,8 @@ import { spotifyFor } from '../lambda/spotify/client';
 import { runBuild } from '../lambda/spotify/build';
 import { afterLogin, finishConnect, startConnect } from '../lambda/spotify/connect';
 import type { Build, SpotifyDeps, TokenRecord } from '../lambda/spotify/deps';
-import { runSpotifyTool } from '../lambda/spotify/tools';
+import { runSpotifyTool, SPOTIFY_INSTRUCTIONS } from '../lambda/spotify/tools';
+import { handleMessage } from '../lambda/mcp/protocol';
 import { cookieName, hashNonce } from '../lambda/mcp/oauth';
 
 process.env.MCP_BASE = 'https://podcast.example.org';
@@ -215,13 +216,13 @@ test('songs are added by name, skipping what is already there, and nothing chang
   const f = fake();
   const args = { playlist: PL, add: [song('Zebra'), song('Known'), song('Fresh'), song('Fresh'), song('Nope', 'Other')], skip_in: [`spotify:playlist:${OTHER_PL}`] };
   const dry = JSON.parse((await run(f, 'spotify_change_songs', args)).text);
-  assert.deepEqual(dry.would_add.map((s: { title: string }) => s.title), ['Fresh']);
+  assert.deepEqual(dry.would_add.map((s: { title: string }) => s.title), ['fresh']); // the fake search echoes the normalised title
   assert.equal(dry.skipped_already_there.length, 3);
   assert.equal(dry.not_found_on_spotify.length, 1);
   assert.equal(f.writes().length, 0);
 
   await run(f, 'spotify_change_songs', { ...args, dry_run: false });
-  assert.deepEqual(f.writes().map((c) => [c.method, JSON.parse(c.body)]), [['POST', { uris: [URI('F')] }]]);
+  assert.deepEqual(f.writes().map((c) => [c.method, JSON.parse(c.body)]), [['POST', { uris: [URI('f')] }]]);
 });
 
 test('songs are removed by name from an own playlist found by its name, also other releases of them', async () => {
@@ -238,4 +239,11 @@ test("a new playlist is made only when not a dry run, and another person's is re
   assert.deepEqual(f.writes().map((c) => c.url.pathname), ['/v1/me/playlists', `/v1/playlists/${PL}/items`]);
   const r = await run(f, 'spotify_change_songs', { playlist: `spotify:playlist:${OTHER_PL}`, remove: [song('Known')], dry_run: false });
   assert.match(r.text, /not your playlist/);
+});
+
+test('the client is told to work in batches when it connects', async () => {
+  const backend = { tools: [], callTool: async () => ({ content: [] }) };
+  const reply = (await handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' }, backend, 's', SPOTIFY_INSTRUCTIONS)) as { result: { instructions: string } };
+  assert.match(reply.result.instructions, /batches/);
+  assert.match(reply.result.instructions, /spotify_change_songs with up to 50 per call/);
 });

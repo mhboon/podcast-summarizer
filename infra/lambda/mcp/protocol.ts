@@ -23,11 +23,11 @@ export interface Backend {
 export const MAX_BATCH = 10;
 
 /** The answers to a request that may hold several messages: one after another, and not too many. */
-export async function handleBatch(messages: unknown[], backend: Backend, serverName: string): Promise<{ replies: unknown[] } | { tooMany: true }> {
+export async function handleBatch(messages: unknown[], backend: Backend, serverName: string, instructions?: string): Promise<{ replies: unknown[] } | { tooMany: true }> {
   if (messages.length > MAX_BATCH) return { tooMany: true };
   const replies: unknown[] = [];
   for (const m of messages) {
-    const reply = await handleMessage(m, backend, serverName);
+    const reply = await handleMessage(m, backend, serverName, instructions);
     if (reply !== null) replies.push(reply);
   }
   return { replies };
@@ -44,7 +44,7 @@ const reply = (id: Message['id'], result: unknown) => ({ jsonrpc: '2.0', id: id 
 const fail = (id: Message['id'], code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 
 /** One JSON-RPC message in; the response to send back, or null when none is expected (notifications). */
-export async function handleMessage(raw: unknown, backend: Backend, serverName: string): Promise<unknown | null> {
+export async function handleMessage(raw: unknown, backend: Backend, serverName: string, instructions?: string): Promise<unknown | null> {
   const msg = raw as Message;
   if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
     return fail(null, -32600, 'Invalid request');
@@ -57,6 +57,7 @@ export async function handleMessage(raw: unknown, backend: Backend, serverName: 
         protocolVersion: SUPPORTED_VERSIONS.includes(asked) ? asked : SUPPORTED_VERSIONS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: serverName, version: '1.0.0' },
+        ...(instructions ? { instructions } : {}),
       });
     }
     case 'ping':

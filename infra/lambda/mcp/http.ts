@@ -5,7 +5,7 @@ import type { Deps } from './deps';
 import { connectedPage, consentPage, errorPage } from './consent';
 import { afterLogin, finishConnect, isConnectState, startConnect } from '../spotify/connect';
 import type { SpotifyDeps } from '../spotify/deps';
-import { isSpotifyTool, runSpotifyTool, SPOTIFY_TOOLS } from '../spotify/tools';
+import { isSpotifyTool, runSpotifyTool, SPOTIFY_INSTRUCTIONS, SPOTIFY_TOOLS } from '../spotify/tools';
 import { answerConsent, authorizationServerMetadata, COOKIE_SECONDS, cookieName, finishSignIn, hashNonce, clientTokenAnswer, protectedResourceMetadata, registerClient, startAuthorize, tokenRequest } from './oauth';
 import { handleBatch, MAX_BATCH, type Backend } from './protocol';
 import { runTool, TOOLS } from './tools';
@@ -165,7 +165,7 @@ export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Bu
     };
     const messages = Array.isArray(message) ? message : [message];
     if (messages.length === 0) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
-    const batch = await handleBatch(messages, backend, 'podcast-summarizer');
+    const batch = await handleBatch(messages, backend, 'podcast-summarizer', spotify ? SPOTIFY_INSTRUCTIONS : undefined);
     if ('tooMany' in batch) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `At most ${MAX_BATCH} messages per request` } });
     const { replies } = batch;
     if (replies.length === 0) return { statusCode: 202, body: '' }; // notifications only
