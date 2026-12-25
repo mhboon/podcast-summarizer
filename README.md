@@ -19,7 +19,8 @@ connector in Claude and add it again with `https://<new domain>/mcp`, and update
 
 The same MCP server can search Spotify, manage your playlists (add and remove songs by artist and title, for example
 from an end-of-year list Claude has read) and build playlists from a list of artists
-(popular tracks from ListenBrainz, latest singles from MusicBrainz). Setup, once:
+(latest singles from MusicBrainz). For popular tracks Claude searches Last.fm on the web by default; ask for
+ListenBrainz to have the server rank them instead. Setup, once:
 
 1. **Spotify app** ([developer dashboard](https://developer.spotify.com/dashboard)): create an app for the Web API with
    redirect URI `https://<MCP_DOMAIN>/spotify/callback`. Under User Management, add every Spotify account that will

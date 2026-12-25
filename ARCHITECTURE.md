@@ -229,7 +229,8 @@ Tools `spotify_*` on the same MCP server (code in `infra/lambda/spotify/`).
   overwrites an existing playlist only with `replace_existing`.
 - **Builds** run in a worker Lambda (10 minutes, no retries) because MusicBrainz allows about one request per second.
   Lookups are cached in `PodcastSummarizerSpotifyCache`, so a second run is quick.
-- **Sources**: ListenBrainz for popular tracks and MusicBrainz for latest singles, because Spotify's development mode gives
+- **Sources**: by default the client web searches Last.fm for popular tracks (its API needs a paid key), and the server's
+  ListenBrainz ranking is used on request. MusicBrainz gives latest singles. Spotify's development mode gives
   neither. **[verify]** the February 2026 endpoints and limits against a real account: Spotify's documentation could
   not be read while this was written.
 - **Yearlists** are not a server job: Claude reads and combines the lists, and `spotify_change_songs` adds (or removes)
