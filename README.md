@@ -32,6 +32,18 @@ ListenBrainz to have the server rank them instead. Setup, once:
 4. **Connect** (each member): open `https://<MCP_DOMAIN>/spotify/connect`, sign in, allow. Spotify ends the connection
    after 6 months; the tools then give the link again.
 
+## Garmin tools
+
+The same MCP server can read your own Garmin data (activities, sleep, HRV, stress, Body Battery, heart rate, weight
+and more) through Garmin's [Personal API](https://developer.garmin.com/gc-developer-program/personal/personal-api).
+Read only, and each member sees only their own account. There is nothing for the admin to set up.
+
+1. Create a key on [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken).
+2. Open `https://<MCP_DOMAIN>/garmin/connect`, sign in, and enter the key in the form. Never paste it into a chat:
+   entered there, it does not pass through Claude. It is stored encrypted for your account.
+
+`garmin_disconnect` deletes the stored key. Garmin's terms do not allow commercial use of this API.
+
 ## Deploying (one-time setup, then on every merge)
 
 Every merge to `main` deploys, after the checks pass (documentation and skill changes are skipped; the workflow can

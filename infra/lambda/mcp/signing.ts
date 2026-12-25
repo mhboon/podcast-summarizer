@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * signature, so a token made for one use (a client id, a consent request, a sign-in state) is
  * worthless for another.
  */
-export type Purpose = 'client' | 'request' | 'state' | 'spotify-login' | 'spotify-state';
+export type Purpose = 'client' | 'request' | 'state' | 'spotify-login' | 'spotify-state' | 'garmin-login' | 'garmin-form';
 
 const b64 = (b: Buffer) => b.toString('base64url');
 const mac = (purpose: Purpose, key: Buffer, body: string) => createHmac('sha256', key).update(`${purpose}.${body}`).digest();

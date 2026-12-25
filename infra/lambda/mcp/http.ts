@@ -2,7 +2,10 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda
 import { UserError } from '../../../src/errors';
 import { bearerToken, ctxFromToken } from './auth';
 import type { Deps } from './deps';
-import { connectedPage, consentPage, errorPage } from './consent';
+import { connectedPage, consentPage, errorPage, garminConnectedPage, garminKeyPage } from './consent';
+import * as garmin from '../garmin/connect';
+import type { GarminDeps } from '../garmin/deps';
+import { GARMIN_INSTRUCTIONS, GARMIN_TOOLS, isGarminTool, runGarminTool } from '../garmin/tools';
 import { afterLogin, finishConnect, isConnectState, startConnect } from '../spotify/connect';
 import type { SpotifyDeps } from '../spotify/deps';
 import { isSpotifyTool, runSpotifyTool, SPOTIFY_INSTRUCTIONS, SPOTIFY_TOOLS } from '../spotify/tools';
@@ -55,13 +58,19 @@ const clearBinding = (name: string) => `${name}=; ${ATTRS}; Max-Age=0`;
 const readCookies = (event: APIGatewayProxyEventV2): Record<string, string> =>
   Object.fromEntries((event.cookies ?? []).map((c) => c.trim()).filter((c) => c.startsWith('__Host-mcp_tx_') && c.includes('=')).map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
 /** Only messages meant for the person reach the page; anything else goes to the log without its details. */
-const connectFailed = (e: unknown) => {
-  if (!(e instanceof UserError)) console.error('spotify connect failed', e instanceof Error ? e.name : 'unknown error');
+const connectFailed = (e: unknown, app = 'spotify') => {
+  if (!(e instanceof UserError)) console.error(`${app} connect failed`, e instanceof Error ? e.name : 'unknown error');
   return html(500, errorPage(e instanceof UserError ? e.message : 'Something went wrong. Please open the connect link again.'));
 };
 
 /** All routes. `key` supplies the secret that signs client ids, consent requests and sign-in state. */
-export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Buffer>, deps: Deps, spotify?: SpotifyDeps): Promise<APIGatewayProxyResultV2> {
+export async function route(
+  event: APIGatewayProxyEventV2,
+  key: () => Promise<Buffer>,
+  deps: Deps,
+  spotify?: SpotifyDeps,
+  garminDeps?: GarminDeps
+): Promise<APIGatewayProxyResultV2> {
   const base = env('MCP_BASE');
   const cognito = { base: env('COGNITO_BASE'), clientId: env('MCP_CLIENT_ID'), callback: `${base}/callback` };
   const method = event.requestContext.http.method;
@@ -116,8 +125,32 @@ export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Bu
       return connectFailed(e);
     }
   }
+  // --- connecting Garmin: Cognito sign-in, then a form for the API key (see lambda/garmin/connect.ts)
+  if (garminDeps && method === 'GET' && path === '/garmin/connect') {
+    const r = garmin.startConnect(await key(), cognito);
+    return redirect(r.location, [setBinding(r.nonce)]);
+  }
+  if (garminDeps && method === 'POST' && path === '/garmin/key') {
+    const site = event.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin') return html(400, errorPage('This request did not come from the connect page.'));
+    try {
+      const r = await garmin.saveKey(new URLSearchParams(body), readCookies(event), await key(), garminDeps);
+      return 'error' in r ? html(400, errorPage(r.error)) : html(200, garminConnectedPage(), [clearBinding(r.cookie)]);
+    } catch (e) {
+      if (e instanceof garmin.KeyNotAccepted) return html(400, errorPage('Garmin did not accept this key. Check it, or create a new one, and open the connect link again.'));
+      return connectFailed(e, 'garmin');
+    }
+  }
   if (method === 'GET' && path === '/callback') {
     const query = event.queryStringParameters ?? {};
+    if (garminDeps && garmin.isConnectState(query.state, await key())) {
+      try {
+        const step = await garmin.afterLogin(query, readCookies(event), await key(), cognito, garminDeps);
+        return 'error' in step ? html(400, errorPage(step.error)) : html(200, garminKeyPage(step.form, step.email), [setBinding(step.nonce)]);
+      } catch (e) {
+        return connectFailed(e, 'garmin');
+      }
+    }
     // Cognito knows one return address, so its answer for connecting Spotify arrives here too.
     if (spotify && isConnectState(query.state, await key())) {
       try {
@@ -160,12 +193,17 @@ export async function route(event: APIGatewayProxyEventV2, key: () => Promise<Bu
       return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
     const backend: Backend = {
-      tools: spotify ? [...TOOLS, ...SPOTIFY_TOOLS] : TOOLS,
-      callTool: (name, args) => (spotify && isSpotifyTool(name) ? runSpotifyTool(ctx, name, args, spotify) : runTool(ctx, name, args, deps)),
+      tools: [...TOOLS, ...(spotify ? SPOTIFY_TOOLS : []), ...(garminDeps ? GARMIN_TOOLS : [])],
+      callTool: (name, args) => {
+        if (spotify && isSpotifyTool(name)) return runSpotifyTool(ctx, name, args, spotify);
+        if (garminDeps && isGarminTool(name)) return runGarminTool(ctx, name, args, garminDeps);
+        return runTool(ctx, name, args, deps);
+      },
     };
     const messages = Array.isArray(message) ? message : [message];
     if (messages.length === 0) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
-    const batch = await handleBatch(messages, backend, 'podcast-summarizer', spotify ? SPOTIFY_INSTRUCTIONS : undefined);
+    const instructions = [spotify && SPOTIFY_INSTRUCTIONS, garminDeps && GARMIN_INSTRUCTIONS].filter(Boolean).join('\n\n');
+    const batch = await handleBatch(messages, backend, 'podcast-summarizer', instructions || undefined);
     if ('tooMany' in batch) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `At most ${MAX_BATCH} messages per request` } });
     const { replies } = batch;
     if (replies.length === 0) return { statusCode: 202, body: '' }; // notifications only
