@@ -9,6 +9,12 @@ npm test && npm run lint && npm run build
 
 See `ARCHITECTURE.md` for the design and `CLAUDE.md` for working conventions.
 
+## Changing the domain
+
+Set the `MCP_DOMAIN` variable to the new name (inside the same zone) and `AUTH_DOMAIN_SEED` to the **old** one, which
+keeps Cognito's sign-in address (changing that fails the deploy). Then run the Deploy workflow. Afterwards remove the
+connector in Claude and add it again with `https://<new domain>/mcp`, and update the Spotify app's redirect URI.
+
 ## Spotify playlist tools
 
 The same MCP server can search Spotify, manage your playlists (add and remove songs by artist and title, for example

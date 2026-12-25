@@ -7,6 +7,11 @@ export interface DomainConfig {
   zoneName: string;
   /** Where the MCP server answers, e.g. podcast.<zone> */
   mcpDomain: string;
+  /**
+   * Set this to the first MCP domain when the domain changes. Cognito's sign-in address is derived from it, and that
+   * address cannot change on a deployed app: the MCP stack imports it, so CloudFormation refuses the update.
+   */
+  authDomainSeed?: string;
 }
 
 export interface Source {
@@ -32,5 +37,6 @@ export function readDomainConfig(src: Source): DomainConfig | undefined {
   if (mcpDomain !== zoneName && !mcpDomain.endsWith(`.${zoneName}`)) {
     throw new Error(`MCP_DOMAIN (${mcpDomain}) must be inside HOSTED_ZONE_NAME (${zoneName}).`);
   }
-  return { hostedZoneId, zoneName, mcpDomain };
+  const authDomainSeed = str(src.env.AUTH_DOMAIN_SEED) ?? str(src.context('authDomainSeed'));
+  return { hostedZoneId, zoneName, mcpDomain, ...(authDomainSeed ? { authDomainSeed } : {}) };
 }
