@@ -56,7 +56,7 @@ test('the sign-in page prefix is derived from the domain and contains nothing pe
   const t = synth('podcast.example.org');
   const domains = Object.values(t.findResources('AWS::Cognito::UserPoolDomain')) as { Properties: { Domain: string } }[];
   assert.equal(domains.length, 1);
-  assert.match(domains[0].Properties.Domain, /^podcast-summarizer-[0-9a-f]{8}$/);
+  assert.match(domains[0].Properties.Domain, /^mbo-tools-[0-9a-f]{8}$/);
   assert.ok(!domains[0].Properties.Domain.includes('example'));
 });
 

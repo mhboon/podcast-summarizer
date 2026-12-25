@@ -43,7 +43,7 @@ export class PodcastSummarizerAuthStack extends Stack {
 
     if (props.mcpDomain) {
       // Cognito's own sign-in page, on a prefix named after a hash of the (first) MCP domain: unique, and nothing personal in it.
-      const prefix = `podcast-summarizer-${createHash('sha256').update(props.authDomainSeed ?? props.mcpDomain).digest('hex').slice(0, 8)}`;
+      const prefix = `mbo-tools-${createHash('sha256').update(props.authDomainSeed ?? props.mcpDomain).digest('hex').slice(0, 8)}`;
       this.authBaseUrl = this.userPool.addDomain('AuthDomain', { cognitoDomain: { domainPrefix: prefix } }).baseUrl();
       // One return address: the MCP server's own /callback, which passes people on to the client they came from.
       this.mcpClient = this.userPool.addClient('McpClient', {
