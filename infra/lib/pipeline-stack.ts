@@ -44,7 +44,7 @@ export class PodcastSummarizerPipelineStack extends Stack {
       new NodejsFunction(this, logicalId, {
         entry: path.join(__dirname, '../lambda/pipeline/handlers.ts'),
         handler,
-        runtime: lambda.Runtime.NODEJS_22_X,
+        runtime: lambda.Runtime.NODEJS_26_X,
         memorySize,
         timeout,
         logGroup: new logs.LogGroup(this, `${logicalId}Logs`, { retention: logs.RetentionDays.ONE_MONTH }),
@@ -87,11 +87,11 @@ export class PodcastSummarizerPipelineStack extends Stack {
     const ffmpegLayer = new lambda.LayerVersion(this, 'FfmpegLayer', {
       code: lambda.Code.fromAsset(ffmpegDir, { exclude: ['README.md'] }),
       description: 'Static ffmpeg at /opt/bin/ffmpeg',
-      compatibleRuntimes: [lambda.Runtime.NODEJS_22_X],
+      compatibleRuntimes: [lambda.Runtime.NODEJS_26_X],
     });
     const audioFn = new NodejsFunction(this, 'AudioFn', {
       entry: path.join(__dirname, '../lambda/audio/handler.ts'),
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_26_X,
       memorySize: 1024,
       timeout: Duration.minutes(10),
       // The source audio (up to 400 MB) is copied here to be cut.

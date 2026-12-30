@@ -3,7 +3,7 @@
 Same conventions as the sibling `tasklister` repo, except where noted.
 
 ## Stack
-- TypeScript on Node 22, one root package plus the `infra/` CDK workspace (AWS CDK v2, TypeScript; no hand-written CloudFormation, SAM or Terraform).
+- TypeScript on Node 26, one root package plus the `infra/` CDK workspace (AWS CDK v2, TypeScript; no hand-written CloudFormation, SAM or Terraform).
 - Core pipeline in `src/` is transport-independent: CLI, MCP server and (later) Lambdas call `pipeline.ts`.
 - Transcription is Python (`worker/`, faster-whisper) because there is no Node equivalent; it is called as a subprocess and later runs as a container.
 - Secrets (ANTHROPIC_API_KEY, Spotify client credentials) come from the environment, never from the repo.
