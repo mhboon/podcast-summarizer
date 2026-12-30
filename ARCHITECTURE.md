@@ -39,7 +39,7 @@ Order: hardened managed service, then Lambda, then containers (Fargate), then EC
 | Transcription | Amazon Transcribe batch, `nl-NL`, speaker labels, custom vocabulary | managed |
 | Narration | Amazon Polly, neural Dutch voice (Laura) | managed |
 | Orchestration | Step Functions (Standard) for transcription | managed |
-| Steps: resolve, fetch, ingest, MCP handler | Lambda (Node 22, TypeScript) | Lambda |
+| Steps: resolve, fetch, ingest, MCP handler | Lambda (Node 26, TypeScript) | Lambda |
 | Audio assembly | Lambda with an ffmpeg layer, async invoke | Lambda (container image only if the layer is too big) |
 | Storage | S3; one DynamoDB table per entity (tasklister convention) | managed |
 | Secrets | Secrets Manager (OAuth signing secret); SSM `SecureString` (Spotify client id and secret, ListenBrainz token) | managed |
@@ -177,7 +177,7 @@ Cognito alone does not fit MCP clients. Claude registers itself on the fly, retu
 
 ## Infrastructure, following tasklister
 
-CDK v2 in `infra/` (an npm workspace), region eu-west-1, `NodejsFunction` Lambdas on Node 22. **Every stack name starts with `PodcastSummarizer`.** This account also holds `Popla*`, `Tasklister*` and `GithubOidcStack`; a stack with the same name would update someone else's stack. Names are checked against the account before any deploy.
+CDK v2 in `infra/` (an npm workspace), region eu-west-1, `NodejsFunction` Lambdas on Node 26. **Every stack name starts with `PodcastSummarizer`.** This account also holds `Popla*`, `Tasklister*` and `GithubOidcStack`; a stack with the same name would update someone else's stack. Names are checked against the account before any deploy.
 
 | Stack | Contents |
 |---|---|

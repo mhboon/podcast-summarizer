@@ -149,9 +149,9 @@ test('each step function gets only the rights it needs', () => {
   assert.ok(!actionsOf(/FinishFn/).some((x) => /Put|s3:/.test(x)), 'finish only reads artifacts and updates the job');
 });
 
-test('the functions: Node 22, memory as metered, the long one for downloading', () => {
+test('the functions: Node 26, memory as metered, the long one for downloading', () => {
   const t = synth();
-  const fns = Object.values(t.findResources('AWS::Lambda::Function')).filter((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs22.x') as { Properties: { MemorySize: number; Timeout: number; Handler: string } }[];
+  const fns = Object.values(t.findResources('AWS::Lambda::Function')).filter((r) => (r as { Properties: { Runtime?: string } }).Properties.Runtime === 'nodejs26.x') as { Properties: { MemorySize: number; Timeout: number; Handler: string } }[];
   assert.equal(fns.length, 8, 'seven steps and the audio function');
   const by = Object.fromEntries(fns.map((f) => [f.Properties.Handler.split('.').pop(), f.Properties]));
   assert.deepEqual([by.fetchAudio.MemorySize, by.fetchAudio.Timeout], [1024, 900]);

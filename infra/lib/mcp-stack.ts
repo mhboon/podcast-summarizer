@@ -57,7 +57,7 @@ export class PodcastSummarizerMcpStack extends Stack {
     // Playlist builds are slow (MusicBrainz allows about one request per second), so they run on their own.
     const worker = new NodejsFunction(this, 'SpotifyWorkerFn', {
       entry: path.join(__dirname, '../lambda/spotify/worker.ts'),
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_26_X,
       timeout: Duration.minutes(10),
       memorySize: 256,
       retryAttempts: 0,
@@ -67,7 +67,7 @@ export class PodcastSummarizerMcpStack extends Stack {
 
     const fn = new NodejsFunction(this, 'McpFn', {
       entry: path.join(__dirname, '../lambda/mcp/index.ts'),
-      runtime: lambda.Runtime.NODEJS_22_X,
+      runtime: lambda.Runtime.NODEJS_26_X,
       timeout: Duration.seconds(25),
       memorySize: 512,
       logGroup: new logs.LogGroup(this, 'McpLogs', { retention: logs.RetentionDays.ONE_MONTH }),

@@ -31,7 +31,7 @@ test('the stack name is ours', () => assert.doesNotThrow(() => assertOwnStackNam
 test('the MCP Lambda has the settings it needs, and no secret in its environment', () => {
   const t = synth();
   t.hasResourceProperties('AWS::Lambda::Function', {
-    Runtime: 'nodejs22.x',
+    Runtime: 'nodejs26.x',
     Timeout: 25,
     Environment: { Variables: Match.objectLike({ MCP_BASE: 'https://podcast.example.org', STATE_MACHINE_ARN: Match.anyValue(), AUDIO_FUNCTION: Match.anyValue(), JOBS_TABLE: Match.anyValue(), ARTIFACTS_TABLE: Match.anyValue(), DATA_BUCKET: Match.anyValue(), SIGNING_SECRET_ARN: Match.anyValue() }) },
   });
