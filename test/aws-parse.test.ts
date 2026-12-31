@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTranscribeResult, speakerTotals } from '../src/transcribe/aws-parse';
+import { parseTranscribeResult } from '../src/transcribe/aws-parse';
 import { formatTranscript } from '../src/types';
 
 type It = { w: string; s: number; e: number; c?: number; spk?: string; punct?: boolean };
@@ -97,15 +97,4 @@ test('formatTranscript shows speakers, using names when given', () => {
   );
   assert.equal(formatTranscript(t.segments), '[00:00:00] spk_2: vraag\n[00:00:01] spk_3: antwoord\n');
   assert.equal(formatTranscript(t.segments, { spk_3: 'Martijn Merks' }), '[00:00:00] spk_2: vraag\n[00:00:01] Martijn Merks: antwoord\n');
-});
-
-test('speakerTotals ranks speakers by speaking time', () => {
-  const t = parseTranscribeResult(
-    fixture([
-      { w: 'a', s: 0, e: 1, spk: 'spk_0' },
-      { w: 'b', s: 1, e: 5, spk: 'spk_1' },
-    ]),
-    { language: 'nl' }
-  );
-  assert.deepEqual(speakerTotals(t.words ?? []).map((x) => x.speaker), ['spk_1', 'spk_0']);
 });

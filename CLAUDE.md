@@ -4,8 +4,8 @@ Same conventions as the sibling `tasklister` repo, except where noted.
 
 ## Stack
 - TypeScript on Node 26, one root package plus the `infra/` CDK workspace (AWS CDK v2, TypeScript; no hand-written CloudFormation, SAM or Terraform).
-- Core pipeline in `src/` is transport-independent: CLI, MCP server and (later) Lambdas call `pipeline.ts`.
-- Transcription is Python (`worker/`, faster-whisper) because there is no Node equivalent; it is called as a subprocess and later runs as a container.
+- `src/` holds plain code shared by the Lambdas in `infra/lambda/`. Keep only what the MCP server uses; no command-line version and no LLM calls.
+- Transcription is Amazon Transcribe.
 - Secrets (Spotify client credentials) come from the environment, never from the repo.
 - No account IDs, ARNs or hosted-zone IDs in committed code. The account comes from deploy credentials; the zone ID/name and MCP domain come from `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME` and `MCP_DOMAIN` (GitHub Actions variables in CI).
 - **Every CloudFormation stack name here must start with `PodcastSummarizer`** (use `stackName()` in `infra/lib/naming.ts`). The AWS account also holds `Popla*`, `Tasklister*` and `GithubOidcStack`; deploying a stack with an existing name would update someone else's stack. Check the name against the account before any `cdk deploy`.

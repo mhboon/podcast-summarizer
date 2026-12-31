@@ -87,10 +87,3 @@ export function parseTranscribeResult(raw: unknown, opts: ParseOptions): Transcr
     words,
   };
 }
-
-/** Distinct speaker labels with their total speaking time in seconds, longest first. */
-export function speakerTotals(words: Word[]): { speaker: string; seconds: number }[] {
-  const t = new Map<string, number>();
-  for (const w of words) if (w.speaker) t.set(w.speaker, (t.get(w.speaker) ?? 0) + (w.end - w.start));
-  return [...t].map(([speaker, seconds]) => ({ speaker, seconds })).sort((a, b) => b.seconds - a.seconds);
-}
