@@ -64,7 +64,7 @@ Run once on the ZAP episode (1h56m, eu-west-1, `nl-NL`), compared with faster-wh
 
 Caveats: the comparison is by reading the Dutch, without a reference transcript. Whisper `large-v3` and tuned VAD settings were not tried, so the gap to a better whisper setup is unknown. Vocabulary files reject characters such as `ş` and `ı`, so names must be folded to supported characters. Custom language models are not available for Dutch.
 
-faster-whisper on Lambda (chunked, one invocation per ~10 min chunk) remains a documented alternative behind the same `TranscriptionEngine` interface. It would need diarization added.
+faster-whisper on Lambda (chunked, one invocation per ~10 min chunk) remains a documented alternative. Its code was removed from the repo (see the git history), and it would need diarization added.
 
 ## Pipeline
 
@@ -83,7 +83,7 @@ Claude → MCP tool call
 
 Steps in the workflow: Resolve, Fetch, Claim (this job does the work, waits for someone else who is doing it, or finds it done), Start/poll Transcribe, Ingest, Finish, and a Fail step that records an actionable message and frees shared work this job held. Transcribe is polled instead of resumed by an EventBridge rule: no rule, no resume function, no stored task tokens, and about 40 state transitions for a long episode (roughly $0.001). The same loop is used to wait for another person's run of the same episode. Audio over 400 MB (about eight hours) is refused; audio is stored as `audio/<sha256>.<ext>` and passed to Transcribe with its `MediaFormat`.
 
-`pipeline.ts` is currently one function that also summarizes and verifies. It is split into these steps as plain functions over small JSON documents (S3 keys, not payloads), so the CLI and the Lambdas share the code. The summarize, verify and ask code (`summarize.ts`, `verify.ts`, `ask.ts`, `llm.ts`) is **not part of the deployed bundle**; it stays in the repo only as local trial tooling until we decide to remove it.
+The steps are plain functions over small JSON documents (S3 keys, not payloads). `src/` holds only code the Lambdas use; the local command-line version (faster-whisper, summarize and verify with a model) was removed and is in the git history.
 
 ## MCP tools (draft)
 
@@ -247,7 +247,6 @@ memory. No Garmin data is stored.
 
 ## Open points
 
-- Whether the local summarize/verify/ask code is deleted or kept as trial tooling.
 - ffmpeg size in a Lambda layer **[verify]**; fall back to a container image if it does not fit.
 - Polly voice availability in eu-west-1 was confirmed for Laura (neural, `nl-NL`).
 
