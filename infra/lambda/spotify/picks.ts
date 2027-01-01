@@ -27,8 +27,8 @@ export async function resolveTrack(deps: SpotifyDeps, spotify: Spotify, artist: 
   return uri;
 }
 
-/** Per artist: the most popular tracks and, when asked, the latest single. */
-export async function picksFor(deps: SpotifyDeps, spotify: Spotify, artist: string, opts: PickOptions): Promise<{ picks: Pick[]; notes: string[] }> {
+/** Per artist: the most popular tracks and, when asked, the latest single. ListenBrainz and MusicBrainz must answer before the deadline (epoch ms). */
+export async function picksFor(deps: SpotifyDeps, spotify: Spotify, artist: string, opts: PickOptions, deadline: number): Promise<{ picks: Pick[]; notes: string[] }> {
   const picks: Pick[] = [];
   const notes: string[] = [];
   // Both sources look the artist up, so they can have the same thing to say.
@@ -42,12 +42,12 @@ export async function picksFor(deps: SpotifyDeps, spotify: Spotify, artist: stri
     if (!uri) notes.push(`${artist}: "${title}" not found on Spotify`);
   };
 
-  const popular = await popularTitles(deps, artist, opts.perArtist, opts.skipVersions);
+  const popular = await popularTitles(deps, artist, opts.perArtist, opts.skipVersions, deadline);
   note(popular.note);
   for (const title of popular.titles) await add(title, 'popular');
 
   if (opts.latestSingle) {
-    const latest = await latestSingle(deps, artist, opts.skipVersions);
+    const latest = await latestSingle(deps, artist, opts.skipVersions, deadline);
     note(latest.note);
     if (latest.title) await add(latest.title, 'latest');
   }

@@ -14,6 +14,8 @@ export const MAX_BUILD_ARTISTS = 100;
 export const MAX_BUILDS_PER_DAY = 20;
 /** The worker runs 10 minutes at most; a build still unfinished after this is dead. */
 export const BUILD_STALE_SECONDS = 15 * 60;
+/** The request is cut off at 25 seconds: ListenBrainz and MusicBrainz get this much of it for all artists together. */
+const LOOKUP_BUDGET_MS = 16_000;
 const MAX_URIS = 500;
 const URI = /^spotify:(track|episode):[A-Za-z0-9]{10,40}$/;
 const CATALOG_URI = /^spotify:(track|album|artist):([A-Za-z0-9]{10,40})$/;
@@ -241,6 +243,7 @@ export async function runSpotifyTool(ctx: Ctx, name: string, args: Record<string
 }
 
 async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: SpotifyDeps): Promise<unknown> {
+  const lookupDeadline = Date.now() + LOOKUP_BUDGET_MS;
   if (name === 'spotify_status') {
     const record = await deps.getToken(ctx.userId);
     return record ? { connected: true, since: record.connectedAt, reconnect_url: connectUrl() } : { connected: false, connect_url: connectUrl() };
@@ -356,7 +359,7 @@ async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: 
       const picks: Pick[] = [];
       const notes: string[] = [];
       for (const a of artists) {
-        const r = await picksFor(deps, spotify, a, opts);
+        const r = await picksFor(deps, spotify, a, opts, lookupDeadline);
         picks.push(...r.picks);
         notes.push(...r.notes);
       }
@@ -380,7 +383,7 @@ async function run(ctx: Ctx, name: string, args: Record<string, unknown>, deps: 
       const buildId = randomUUID();
       await deps.putBuild({ buildId, userId: ctx.userId, status: 'queued', createdAt: new Date().toISOString(), startedAt: nowS, params, done: 0, picks: [], notes: [], expiresAt: nowS + 7 * 86400 });
       await deps.startBuild(buildId);
-      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 6 : 4)) / 60)} minute(s). Follow it with spotify_get_build.` };
+      return { build_id: buildId, status: 'queued', note: `Started; about ${Math.ceil((params.artists.length * (params.latestSingle ? 6 : 4)) / 60)} minute(s), longer when MusicBrainz is busy. Follow it with spotify_get_build.` };
     }
     default:
       throw new UserError('Unknown tool.');

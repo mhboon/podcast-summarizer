@@ -6,6 +6,8 @@ import { createPlaylist, findOwnPlaylist, playlistLink, replaceItems } from './p
 
 /** Stop before the Lambda is killed, so the build can say what happened. */
 const MARGIN_MS = 45_000;
+/** Kept free after the last lookup, for Spotify and for saving the build. */
+const FINISH_MS = 20_000;
 
 /** The slow, rate limited part: picks for every artist, then (unless a dry run) the playlist. */
 export async function runBuild(deps: SpotifyDeps, buildId: string, remainingMs: () => number): Promise<void> {
@@ -16,9 +18,10 @@ export async function runBuild(deps: SpotifyDeps, buildId: string, remainingMs: 
   try {
     const spotify = await spotifyFor(deps, b.userId);
     const p = b.params;
+    const deadline = Date.now() + remainingMs() - FINISH_MS;
     for (const artist of p.artists) {
       if (remainingMs() < MARGIN_MS) throw new UserError(`Ran out of time after ${b.done} of ${p.artists.length} artists. Start the same build again: what was found is remembered.`);
-      const r = await picksFor(deps, spotify, artist, p);
+      const r = await picksFor(deps, spotify, artist, p, deadline);
       b.picks.push(...r.picks);
       b.notes.push(...r.notes);
       b.done++;
