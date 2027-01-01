@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Builds the audio Lambda's ffmpeg (x86_64 Linux, static) from source into layers/ffmpeg/bin/. Takes about a minute.
+# Builds two small ffmpegs (x86_64 Linux, static) from the same source. Takes a minute or two.
+#   layers/ffmpeg/bin/          for the audio Lambda: audio only, because it reads files made by strangers
+#   layers/ffmpeg-picture/bin/  for the garden photos: one H.264 picture from the person's own camera to JPEG
+# They are separate so that the audio Lambda never carries a video decoder.
 #
-# Only what the app uses is compiled in: no network, no video or image decoders, no playlist formats (HLS, DASH).
+# Only what the app uses is compiled in: no network, no playlist formats (HLS, DASH), no other decoders.
 # Code that is not there cannot be reached by a hostile file. What is enabled here and the whitelists in
-# lambda/audio/ffmpeg.ts belong together. How to update: layers/ffmpeg/README.md.
+# lambda/audio/ffmpeg.ts and lambda/nest/picture.ts belong together. How to update: layers/ffmpeg/README.md.
 #
 # Needs a C compiler, make, curl and xz; GitHub's Ubuntu runner has them.
 set -euo pipefail
@@ -14,7 +17,7 @@ FFMPEG_SHA256="1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
 LAME_VERSION="4.1"
 LAME_SHA256="9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11"
 
-dest="$(cd "$(dirname "$0")/.." && pwd)/layers/ffmpeg/bin"
+layers="$(cd "$(dirname "$0")/.." && pwd)/layers"
 work="$(mktemp -d)"
 echo "build-ffmpeg: building in $work (left there, with the logs)" >&2
 
@@ -41,14 +44,19 @@ logged lame-make make -j"$(nproc)"
 logged lame-install make install
 
 unpack ffmpeg "$FFMPEG_SHA256" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+cp -r "$work/ffmpeg" "$work/ffmpeg-picture" # before anything is configured in it
 cd "$work/ffmpeg"
 # A fixed path, because ffmpeg stores its build options in the program: the same source then gives the same
 # file, and the daily deploy only makes a new layer when something really changed.
 ln -s "$work/lib" lame
-options=(
+common=(
   --disable-everything --disable-autodetect --disable-network --disable-doc --disable-debug
   --disable-programs --enable-ffmpeg
   --disable-x86asm # plain C is fast enough here and needs no assembler
+  # static, so it does not depend on the libraries of the Lambda runtime; position independent, read-only tables
+  --enable-pic --extra-cflags=-fPIE --extra-ldexeflags=-static-pie --extra-ldflags=-Wl,-z,relro,-z,now
+)
+audio=(
   --enable-libmp3lame --extra-cflags=-Ilame/include --extra-ldflags=-Llame/lib
   --enable-protocol=file
   # what an episode can be (lambda/shared/media.ts), and concat to join our own parts
@@ -59,12 +67,22 @@ options=(
   --enable-encoder=libmp3lame,pcm_s16le --enable-muxer=mp3,null
   # fades and resampling; lavfi with anullsrc makes the silence between parts
   --enable-filter=afade,aresample,aformat,anull,atrim,anullsrc --enable-indev=lavfi
-  # static, so it does not depend on the libraries of the Lambda runtime; position independent, read-only tables
-  --enable-pic --extra-cflags=-fPIE --extra-ldexeflags=-static-pie --extra-ldflags=-Wl,-z,relro,-z,now
 )
-logged ffmpeg-configure ./configure "${options[@]}"
+picture=(
+  --enable-protocol=file,pipe # pipe: the measurements go to standard output
+  --enable-demuxer=h264 --enable-parser=h264 --enable-decoder=h264
+  --enable-encoder=mjpeg,wrapped_avframe --enable-muxer=image2,null
+  --enable-filter=scale,format,null,trim,signalstats,metadata
+)
+logged ffmpeg-configure ./configure "${common[@]}" "${audio[@]}"
 logged ffmpeg-make make -j"$(nproc)" ffmpeg
 
-mkdir -p "$dest"
-install -m 0755 ffmpeg "$dest/ffmpeg"
-"$dest/ffmpeg" -version | head -n 1
+cd "$work/ffmpeg-picture"
+logged picture-configure ./configure "${common[@]}" "${picture[@]}"
+logged picture-make make -j"$(nproc)" ffmpeg
+
+for name in ffmpeg ffmpeg-picture; do
+  mkdir -p "$layers/$name/bin"
+  install -m 0755 "$work/$name/ffmpeg" "$layers/$name/bin/ffmpeg"
+  "$layers/$name/bin/ffmpeg" -version | head -n 1
+done

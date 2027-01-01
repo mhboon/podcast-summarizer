@@ -2,10 +2,12 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda
 import { UserError } from '../../../src/errors';
 import { bearerToken, ctxFromToken } from './auth';
 import type { Deps } from './deps';
-import { connectedPage, consentPage, errorPage, garminConnectedPage, garminKeyPage } from './consent';
+import { connectedPage, consentPage, errorPage, garminConnectedPage, garminKeyPage, nestConnectedPage, privacyPage } from './consent';
 import * as garmin from '../garmin/connect';
 import type { GarminDeps } from '../garmin/deps';
 import { GARMIN_INSTRUCTIONS, GARMIN_TOOLS, isGarminTool, runGarminTool } from '../garmin/tools';
+import * as nest from '../nest/connect';
+import type { NestDeps } from '../nest/deps';
 import { afterLogin, finishConnect, isConnectState, startConnect } from '../spotify/connect';
 import type { SpotifyDeps } from '../spotify/deps';
 import { isSpotifyTool, runSpotifyTool, SPOTIFY_INSTRUCTIONS, SPOTIFY_TOOLS } from '../spotify/tools';
@@ -69,7 +71,8 @@ export async function route(
   key: () => Promise<Buffer>,
   deps: Deps,
   spotify?: SpotifyDeps,
-  garminDeps?: GarminDeps
+  garminDeps?: GarminDeps,
+  nestDeps?: NestDeps
 ): Promise<APIGatewayProxyResultV2> {
   const base = env('MCP_BASE');
   const cognito = { base: env('COGNITO_BASE'), clientId: env('MCP_CLIENT_ID'), callback: `${base}/callback` };
@@ -141,6 +144,20 @@ export async function route(
       return connectFailed(e, 'garmin');
     }
   }
+  // --- connecting Nest cameras: Cognito sign-in first, then Google (see lambda/nest/connect.ts)
+  if (nestDeps && method === 'GET' && path === '/nest/connect') {
+    const r = nest.startConnect(await key(), cognito);
+    return redirect(r.location, [setBinding(r.nonce)]);
+  }
+  if (nestDeps && method === 'GET' && path === '/nest/callback') {
+    try {
+      const r = await nest.finishConnect(event.queryStringParameters ?? {}, readCookies(event), await key(), nestDeps);
+      return 'error' in r ? html(400, errorPage(r.error)) : html(200, nestConnectedPage(r.cameras, r.missing), [clearBinding(r.cookie)]);
+    } catch (e) {
+      return connectFailed(e, 'nest');
+    }
+  }
+  if (method === 'GET' && path === '/privacy') return html(200, privacyPage());
   if (method === 'GET' && path === '/callback') {
     const query = event.queryStringParameters ?? {};
     if (garminDeps && garmin.isConnectState(query.state, await key())) {
@@ -149,6 +166,14 @@ export async function route(
         return 'error' in step ? html(400, errorPage(step.error)) : html(200, garminKeyPage(step.form, step.email), [setBinding(step.nonce)]);
       } catch (e) {
         return connectFailed(e, 'garmin');
+      }
+    }
+    if (nestDeps && nest.isConnectState(query.state, await key())) {
+      try {
+        const step = await nest.afterLogin(query, readCookies(event), await key(), cognito, nestDeps);
+        return 'error' in step ? html(400, errorPage(step.error)) : redirect(step.location, [setBinding(step.nonce)]);
+      } catch (e) {
+        return connectFailed(e, 'nest');
       }
     }
     // Cognito knows one return address, so its answer for connecting Spotify arrives here too.

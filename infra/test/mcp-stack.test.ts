@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { PodcastSummarizerGardenStack } from '../lib/garden-stack';
 import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
 import { PodcastSummarizerPipelineStack } from '../lib/pipeline-stack';
 import { assertOwnStackName, stackName, tagApp } from '../lib/naming';
@@ -16,7 +17,8 @@ function synth() {
   const auth = new PodcastSummarizerAuthStack(app, stackName('Auth'), { env, mcpDomain: 'podcast.example.org' });
   const storage = new PodcastSummarizerStorageStack(app, stackName('Storage'), { env });
   const pipeline = new PodcastSummarizerPipelineStack(app, stackName('Pipeline'), { env, storage });
-  const stack = new PodcastSummarizerMcpStack(app, stackName('Mcp'), { env, auth, storage, pipeline, hostedZoneId: 'ZTESTZONE', zoneName: 'example.org', mcpDomain: 'podcast.example.org' });
+  const garden = new PodcastSummarizerGardenStack(app, stackName('Garden'), { env, storage });
+  const stack = new PodcastSummarizerMcpStack(app, stackName('Mcp'), { env, auth, storage, pipeline, garden, hostedZoneId: 'ZTESTZONE', zoneName: 'example.org', mcpDomain: 'podcast.example.org' });
   return Template.fromStack(stack);
 }
 
@@ -70,11 +72,11 @@ test('the Lambda may read jobs and create or update them, read and update artifa
   for (const s of statements.filter((x) => [x.Action].flat().includes('dynamodb:DeleteItem'))) assert.match(JSON.stringify(s.Resource), /SpotifyTokensTable|GarminKeysTable/);
   assert.ok(actions.includes('cognito-idp:AdminGetUser'));
   assert.ok(actions.includes('dynamodb:UpdateItem'), 'speaker names can be saved');
-  // creating items is for jobs and the Spotify and Garmin tables only: never in the shared artifacts table
+  // creating items is for jobs and the Spotify, Garmin and Nest tables only: never in the shared artifacts table
   const puts = statements.filter((s) => [s.Action].flat().includes('dynamodb:PutItem'));
   assert.ok(puts.some((s) => JSON.stringify(s.Resource).includes('JobsTable')), 'jobs can be created');
   for (const s of puts) {
-    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table|GarminKeysTable/);
+    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table|GarminKeysTable|NestConnectionsTable/);
     assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
   }
   // it may start the audio function (and only that one), and read generated audio and source audio (to link and to check it is there)
@@ -92,11 +94,11 @@ test('the Lambda may read jobs and create or update them, read and update artifa
   assert.ok(s3Resources.includes('/transcripts/*'), 'bucket reads are limited to the transcripts prefix');
 });
 
-test('parameters and the key are limited to the Spotify ones', () => {
+test('parameters are limited to the Spotify and Nest ones', () => {
   const t = synth();
   const statements = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((p) => (p as { Properties: { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }).Properties.PolicyDocument.Statement);
   const ssm = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('ssm:')));
-  assert.equal(ssm.length, 2);
+  assert.equal(ssm.length, 3); // Spotify for both functions, Nest for the MCP function
   for (const s of ssm) {
     assert.deepEqual([s.Action].flat(), ['ssm:GetParameter']);
     assert.equal([s.Resource].flat().length, 3);

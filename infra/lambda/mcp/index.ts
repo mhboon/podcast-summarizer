@@ -4,6 +4,7 @@ import { awsDeps } from './aws-deps';
 import { route } from './http';
 import { spotifyAwsDeps } from '../spotify/aws-deps';
 import { garminAwsDeps } from '../garmin/aws-deps';
+import { nestAwsDeps } from '../nest/aws-deps';
 
 function env(name: string): string {
   const v = process.env[name];
@@ -26,5 +27,6 @@ async function key(): Promise<Buffer> {
 let deps: ReturnType<typeof awsDeps> | undefined;
 let spotify: ReturnType<typeof spotifyAwsDeps> | undefined;
 let garmin: ReturnType<typeof garminAwsDeps> | undefined;
+let nest: ReturnType<typeof nestAwsDeps> | undefined;
 
-export const handler = (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> => route(event, key, (deps ??= awsDeps()), (spotify ??= spotifyAwsDeps()), (garmin ??= garminAwsDeps()));
+export const handler = (event: APIGatewayProxyEventV2): Promise<APIGatewayProxyResultV2> => route(event, key, (deps ??= awsDeps()), (spotify ??= spotifyAwsDeps()), (garmin ??= garminAwsDeps()), (nest ??= nestAwsDeps()));

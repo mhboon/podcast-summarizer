@@ -14,6 +14,7 @@ import type { Construct } from 'constructs';
 import { PREFIX } from '../lambda/shared/retention';
 import { PARAMETERS } from '../lambda/spotify/parameters';
 import type { PodcastSummarizerAuthStack } from './auth-stack';
+import { nestParameterArns, type PodcastSummarizerGardenStack } from './garden-stack';
 import type { PodcastSummarizerPipelineStack } from './pipeline-stack';
 import type { PodcastSummarizerStorageStack } from './storage-stack';
 
@@ -21,6 +22,7 @@ export interface McpStackProps extends StackProps {
   auth: PodcastSummarizerAuthStack;
   storage: PodcastSummarizerStorageStack;
   pipeline: PodcastSummarizerPipelineStack;
+  garden: PodcastSummarizerGardenStack;
   hostedZoneId: string;
   zoneName: string;
   /** e.g. podcast.<zone> */
@@ -35,7 +37,7 @@ export interface McpStackProps extends StackProps {
 export class PodcastSummarizerMcpStack extends Stack {
   constructor(scope: Construct, id: string, props: McpStackProps) {
     super(scope, id, props);
-    const { auth, storage, pipeline, mcpDomain } = props;
+    const { auth, storage, pipeline, garden, mcpDomain } = props;
     if (!auth.mcpClient || !auth.authBaseUrl) throw new Error('The auth stack has no MCP sign-in: is MCP_DOMAIN set?');
 
     // Signs client ids, consent requests and sign-in state. Generated here, never in code or in the template.
@@ -77,6 +79,8 @@ export class PodcastSummarizerMcpStack extends Stack {
         ...spotifyEnv,
         SPOTIFY_WORKER_FUNCTION: worker.functionName,
         GARMIN_KEYS_TABLE: storage.garminKeysTable.tableName,
+        NEST_CONNECTIONS_TABLE: garden.connectionsTable.tableName,
+        TOKEN_KEY_ID: storage.spotifyKey.keyArn,
         STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
         AUDIO_FUNCTION: pipeline.audioFn.functionName,
         USER_POOL_ID: auth.userPool.userPoolId,
@@ -116,6 +120,10 @@ export class PodcastSummarizerMcpStack extends Stack {
     worker.grantInvoke(fn);
     // Garmin: only the MCP function reads keys; it may delete one when the person disconnects.
     storage.garminKeysTable.grant(fn, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
+
+    // Nest: this function only stores a new connection; the capture Lambda in the garden stack uses it.
+    garden.connectionsTable.grant(fn, 'dynamodb:PutItem');
+    fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: nestParameterArns(this) }));
 
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: props.hostedZoneId, zoneName: props.zoneName });
     const certificate = new acm.Certificate(this, 'McpCertificate', { domainName: mcpDomain, validation: acm.CertificateValidation.fromDns(zone) });

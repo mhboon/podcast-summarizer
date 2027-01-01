@@ -1,4 +1,6 @@
 import { KEY_PAGE } from '../garmin/client';
+import { PHOTO_DAYS } from '../nest/config';
+
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const escapeHtml = (s: string): string => s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 
@@ -52,5 +54,24 @@ export const garminKeyPage = (form: string, email: string): string =>
 
 export const garminConnectedPage = (): string =>
   page('Garmin connected', '<h1>Garmin is connected</h1><p>You can close this page and go back to Claude.</p>');
+
+export const nestConnectedPage = (cameras: string[], missing: string[]): string =>
+  page(
+    'Cameras connected',
+    `<h1>Cameras connected</h1><p>Photos will be taken with: <strong>${escapeHtml(cameras.join(', '))}</strong>. You can close this page.</p>${
+      missing.length ? `<p>Not shared: ${escapeHtml(missing.join(', '))}. To add it, open the connect link again and turn it on.</p>` : ''
+    }`
+  );
+
+/** Google asks for this address on its consent screen. */
+export const privacyPage = (): string =>
+  page(
+    'Privacy',
+    `<h1>Privacy</h1>
+<p>This is a private service for a small closed group. It has no advertising or tracking, and data is not sold or passed on to others.</p>
+<p><strong>Cameras (Google Nest).</strong> If you connect your cameras, the service takes a still photo from the garden cameras a few times a day, to help you look after the garden. No video or sound is kept. Photos are deleted after ${PHOTO_DAYS} days, except one per camera per week, which is kept to compare years. They are stored privately under your own account and not shared with other members.</p>
+<p><strong>Access.</strong> Sign-in tokens for Google, Spotify and Garmin are stored encrypted and used only for what you connected them for. You can end the access to your cameras at any time in your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google account</a>.</p>
+<p>To have your data deleted, ask the person who gave you your account.</p>`
+  );
 
 export const errorPage = (message: string): string => page('Podcast Summarizer', `<h1>Can't continue</h1><p>${escapeHtml(message)}</p>`);
