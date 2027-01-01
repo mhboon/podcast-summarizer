@@ -13,6 +13,10 @@ ffmpeg reads files made by strangers, so there are two limits on it:
 
 To accept another format or codec, add it in both places.
 
+The same script also builds `layers/ffmpeg-picture/bin/ffmpeg` for the garden photos (`lambda/nest/picture.ts`): it decodes H.264 and
+writes JPEG, and nothing else. It is a separate program so that the audio Lambda never gets a video decoder; its input comes only
+from the person's own cameras.
+
 ## Updating
 
 The workflow `ffmpeg-release.yml` looks every Monday at the release tags of ffmpeg itself and fails, which GitHub mails to the

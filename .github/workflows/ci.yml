@@ -35,7 +35,7 @@ jobs:
         working-directory: infra
         run: npm test
 
-  # Builds the ffmpeg that a deploy would ship and runs the audio tests with it ("check" has no ffmpeg and skips those).
+  # Builds the ffmpeg that a deploy would ship and runs the audio and picture tests with it ("check" has no ffmpeg and skips those).
   ffmpeg:
     runs-on: ubuntu-latest
     steps:
@@ -48,8 +48,9 @@ jobs:
       - run: npm ci
       - name: Build ffmpeg
         run: infra/scripts/build-ffmpeg.sh
-      - name: Audio tests
+      - name: Audio and picture tests
         working-directory: infra
         env:
           FFMPEG_PATH: ${{ github.workspace }}/infra/layers/ffmpeg/bin/ffmpeg
-        run: node --import tsx --test test/audio-run.test.ts
+          PICTURE_FFMPEG_PATH: ${{ github.workspace }}/infra/layers/ffmpeg-picture/bin/ffmpeg
+        run: node --import tsx --test test/audio-run.test.ts test/picture.test.ts

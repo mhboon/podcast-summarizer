@@ -12,5 +12,6 @@ cdk.out/
 infra/cdk.out/
 infra/cdk-outputs*.json
 
-# ffmpeg binary for the audio layer (see layers/ffmpeg/README.md)
+# ffmpeg binaries for the audio and picture layers (see layers/ffmpeg/README.md)
 infra/layers/ffmpeg/bin/
+infra/layers/ffmpeg-picture/bin/

@@ -71,6 +71,7 @@ jobs:
       - name: Check
         env:
           FFMPEG_PATH: ${{ github.workspace }}/infra/layers/ffmpeg/bin/ffmpeg
+          PICTURE_FFMPEG_PATH: ${{ github.workspace }}/infra/layers/ffmpeg-picture/bin/ffmpeg
         run: |
           npm run lint
           npm run build
@@ -166,7 +167,7 @@ jobs:
           aws-region: eu-west-1
           mask-aws-account-id: true
 
-      # Naming the MCP stack deploys the stacks it depends on (auth, storage, pipeline) first.
+      # Naming the MCP stack deploys the stacks it depends on (auth, storage, pipeline, garden) first.
       - name: Deploy
         run: cli/node_modules/.bin/cdk deploy PodcastSummarizerMcpStack --app assembly/cdk.out --require-approval "$REQUIRE_APPROVAL"
 
