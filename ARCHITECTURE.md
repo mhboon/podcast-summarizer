@@ -191,7 +191,9 @@ CDK is already bootstrapped in the account.
 
 ## GitHub workflows
 
-As in tasklister, with SHA-pinned actions:
+As in tasklister, with SHA-pinned actions. The deploy has separate jobs: **build** (install, checks, ffmpeg, `cdk synth`; no AWS
+access), **deploy** (the only one that can assume the AWS role; runs just the CDK CLI on the build's output) and **smoke**. It also
+runs daily, and then stops at changes that add permissions (see `README.md`).
 - `ci.yml` on pull requests: lint, typecheck, unit tests for the root package and `infra/`.
 - `deploy.yml` on push to `main`: GitHub OIDC (no stored AWS keys), `concurrency` so deploys never overlap, and a check that **skips the deploy until the secrets and variables are set**. Secret: `AWS_DEPLOY_ROLE_ARN`. Variables: `AWS_REGION`, `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME`, `MCP_DOMAIN`.
 - `codeql.yml`, `dependabot.yml`, `dependabot-automerge.yml`.

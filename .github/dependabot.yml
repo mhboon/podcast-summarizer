@@ -9,6 +9,11 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Wait a week before taking a new version, so that a hijacked release is likely found and pulled first. This
+    # only holds back version updates: security updates ignore cooldown and still come at once (GitHub docs,
+    # "Dependabot options reference", cooldown).
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     # typescript-eslint supports TypeScript below 6.1 only, so a newer one fails npm ci and
     # blocks the whole group. Remove this once typescript-eslint's peer range allows it.
@@ -24,6 +29,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown: # as above
+      default-days: 7
     groups:
       github-actions:
         patterns:

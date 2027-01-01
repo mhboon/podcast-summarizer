@@ -1,7 +1,16 @@
 # Deploys on every merge to main (and can be started by hand from main). Changes that cannot alter the deployed
 # app (documentation, the skill) are skipped. Checks run first and a failing check stops the deploy. AWS auth is
-# GitHub OIDC (see infra/lib/github-oidc-stack.ts), no long-lived keys. The deploy role ARN is a
-# secret so GitHub masks the account ID in it. Do not echo secrets.
+# GitHub OIDC (see infra/lib/github-oidc-stack.ts), no long-lived keys.
+#
+# The deploy role can reach administrator rights (through the CDK bootstrap roles), so the work is split:
+#   build   installs, checks, builds and synthesises. Runs all project and dependency code, cannot ask for AWS access.
+#   deploy  the only job that can (id-token: write). Runs just the CDK CLI from the lockfile on the files of build.
+#   smoke   checks the live server, again without AWS access.
+#
+# The account ID stays out of the public logs in two ways: build has no credentials and so never knows it, and deploy
+# masks it (mask-aws-account-id). Keeping the role ARN in a secret is not enough: GitHub only hides the exact text of a
+# secret, so the same number in a stack ARN would show. A mask works for one job only, so a job that gets AWS
+# credentials needs its own, and GitHub drops a job output that contains a masked value.
 name: Deploy
 
 on:
@@ -18,7 +27,6 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  id-token: write
   contents: read
 
 # One deploy at a time; a newer merge waits for the running one instead of cancelling it half way.
@@ -27,16 +35,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main'
     steps:
       - name: Check deploy configuration
-        id: check
+        env:
+          HAS_ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN != '' }}
+          HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
+          HOSTED_ZONE_NAME: ${{ vars.HOSTED_ZONE_NAME }}
+          MCP_DOMAIN: ${{ vars.MCP_DOMAIN }}
         run: |
-          if [ -n "${{ secrets.AWS_DEPLOY_ROLE_ARN }}" ] && [ -n "${{ vars.HOSTED_ZONE_ID }}" ] && [ -n "${{ vars.HOSTED_ZONE_NAME }}" ] && [ -n "${{ vars.MCP_DOMAIN }}" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ "$HAS_ROLE" != true ] || [ -z "$HOSTED_ZONE_ID" ] || [ -z "$HOSTED_ZONE_NAME" ] || [ -z "$MCP_DOMAIN" ]; then
             echo "::error::AWS_DEPLOY_ROLE_ARN secret and/or HOSTED_ZONE_ID / HOSTED_ZONE_NAME / MCP_DOMAIN variables are not set. See README.md."
             exit 1
           fi
@@ -49,7 +59,7 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      # No install scripts run with a deploy role in reach.
+      # Nothing here needs an install script: esbuild's only makes its command start faster, husky's sets up git hooks.
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
@@ -62,18 +72,11 @@ jobs:
           npm --prefix infra run build
           npm --prefix infra test
 
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
-        with:
-          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: eu-west-1
-
       # The audio Lambda's ffmpeg: a pinned build, checked against its sha256 (see infra/layers/ffmpeg/README.md).
       - name: Fetch ffmpeg
         run: infra/scripts/fetch-ffmpeg.sh
 
-      # Naming the MCP stack deploys the stacks it depends on (auth, storage, pipeline) first.
-      - name: Deploy
+      - name: Synthesise
         working-directory: infra
         env:
           HOSTED_ZONE_ID: ${{ vars.HOSTED_ZONE_ID }}
@@ -81,8 +84,94 @@ jobs:
           MCP_DOMAIN: ${{ vars.MCP_DOMAIN }}
           AUTH_DOMAIN_SEED: ${{ vars.AUTH_DOMAIN_SEED }}
           REQUIRE_FFMPEG: '1'
-        run: npx cdk deploy PodcastSummarizerMcpStack --require-approval never
+        run: npx cdk synth --quiet
 
+      # A tar, because an artifact loses file permissions and skips hidden files. Anyone with a GitHub account can
+      # download an artifact of a public repo: this one holds templates, Lambda code and ffmpeg, no secrets and no account ID.
+      - name: Pack the cloud assembly
+        run: tar -C infra -cf cloud-assembly.tar cdk.out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cloud-assembly
+          path: cloud-assembly.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      # Nobody watches the daily run, so it stops when a change adds IAM permissions or opens a security group
+      # (without a terminal to ask on, the CDK CLI then fails). Runs started by a person deploy everything.
+      # It catches accidents and simple tampering, not someone who knows it is here: see README.md, 'Deploying'.
+      REQUIRE_APPROVAL: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'never' || 'broadening' }}
+    steps:
+      # Only the lockfile: no project code in this job.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: /package-lock.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # No npm cache here: the build job can write to it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      # Just aws-cdk (it has no dependencies), with the version and checksum from our lockfile.
+      - name: Install the CDK CLI
+        run: |
+          mkdir cli
+          jq '.packages["node_modules/aws-cdk"] as $cdk
+            | if $cdk.integrity then . else error("aws-cdk is not in package-lock.json") end
+            | {name: "cli", lockfileVersion: 3, packages: {"": {name: "cli", dependencies: {"aws-cdk": $cdk.version}}, "node_modules/aws-cdk": $cdk}}' \
+            package-lock.json > cli/package-lock.json
+          jq '.packages[""]' cli/package-lock.json > cli/package.json
+          npm ci --prefix cli --ignore-scripts --no-audit --no-fund
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cloud-assembly
+
+      # An asset in a cloud assembly can name a command, which the CDK CLI then runs. Ours are all plain files, so
+      # refuse anything else before there are AWS credentials. Unpacked in its own directory, because the CLI also
+      # obeys a cdk.json in the directory it runs in.
+      - name: Unpack and check the cloud assembly
+        shell: bash
+        run: |
+          mkdir assembly
+          tar -C assembly -xf cloud-assembly.tar
+          cd assembly/cdk.out
+          refuse() { echo "::error::Cloud assembly refused: $1"; exit 1; }
+          [ -z "$(find . ! -type f ! -type d)" ] || refuse "it contains links or special files"
+          jq -e '[.artifacts[].type] - ["aws:cloudformation:stack", "cdk:asset-manifest", "cdk:tree", "cdk:feature-flag-report"] == []' manifest.json > /dev/null \
+            || refuse "unknown artifact type in manifest.json"
+          jq -r '.artifacts[] | select(.type == "cdk:asset-manifest") | .properties.file' manifest.json | while read -r file; do
+            jq -e '(.dockerImages // {}) == {} and ([(.files // {})[].source | (has("executable") | not) and (.path | test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))] | all)' "./$file" > /dev/null \
+              || refuse "$file has an asset that is not a plain file"
+          done
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-west-1
+          mask-aws-account-id: true
+
+      # Naming the MCP stack deploys the stacks it depends on (auth, storage, pipeline) first.
+      - name: Deploy
+        run: cli/node_modules/.bin/cdk deploy PodcastSummarizerMcpStack --app assembly/cdk.out --require-approval "$REQUIRE_APPROVAL"
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
       # A new domain needs a moment before DNS and the certificate answer everywhere, and curl does not
       # retry a certificate error, so wait in a loop (up to 10 minutes).
       - name: Smoke test
