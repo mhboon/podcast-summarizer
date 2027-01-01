@@ -82,11 +82,11 @@ export class PodcastSummarizerPipelineStack extends Stack {
     // ---- generated audio: one function with ffmpeg (a layer) and Polly. Not part of the transcription workflow.
     const ffmpegDir = path.join(__dirname, '../layers/ffmpeg');
     if (process.env.REQUIRE_FFMPEG === '1' && !existsSync(path.join(ffmpegDir, 'bin/ffmpeg'))) {
-      throw new Error('REQUIRE_FFMPEG=1 but layers/ffmpeg/bin/ffmpeg is missing. Run infra/scripts/fetch-ffmpeg.sh first.');
+      throw new Error('REQUIRE_FFMPEG=1 but layers/ffmpeg/bin/ffmpeg is missing. Run infra/scripts/build-ffmpeg.sh first.');
     }
     const ffmpegLayer = new lambda.LayerVersion(this, 'FfmpegLayer', {
       code: lambda.Code.fromAsset(ffmpegDir, { exclude: ['README.md'] }),
-      description: 'Static ffmpeg at /opt/bin/ffmpeg',
+      description: 'Static audio-only ffmpeg at /opt/bin/ffmpeg',
       compatibleRuntimes: [lambda.Runtime.NODEJS_26_X],
     });
     const audioFn = new NodejsFunction(this, 'AudioFn', {

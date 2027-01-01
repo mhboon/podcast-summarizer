@@ -196,7 +196,7 @@ access), **deploy** (the only one that can assume the AWS role; runs just the CD
 runs daily, and then stops at changes that add permissions (see `README.md`).
 - `ci.yml` on pull requests: lint, typecheck, unit tests for the root package and `infra/`.
 - `deploy.yml` on push to `main`: GitHub OIDC (no stored AWS keys), `concurrency` so deploys never overlap, and a check that **skips the deploy until the secrets and variables are set**. Secret: `AWS_DEPLOY_ROLE_ARN`. Variables: `AWS_REGION`, `HOSTED_ZONE_ID`, `HOSTED_ZONE_NAME`, `MCP_DOMAIN`.
-- `codeql.yml`, `dependabot.yml`, `dependabot-automerge.yml`.
+- `codeql.yml`, `dependabot.yml`, `dependabot-automerge.yml`, `ffmpeg-release.yml`.
 
 ## Cost per use
 
@@ -249,7 +249,6 @@ memory. No Garmin data is stored.
 
 ## Open points
 
-- ffmpeg size in a Lambda layer **[verify]**; fall back to a container image if it does not fit.
 - Polly voice availability in eu-west-1 was confirmed for Laura (neural, `nl-NL`).
 
 ## Security review (2026-12-13)
@@ -266,5 +265,5 @@ Known and accepted for a one-person group: no MFA on Cognito, no reserved Lambda
 
 - One Lambda (`AudioFn`, 1 GB, 2 GB scratch, 10 min, no retries) with a static ffmpeg in a layer and Polly neural voices. It is started by the MCP Lambda with an asynchronous invoke and records its own result (`ready` or `failed`) in the Artifacts table.
 - Same content, same file: the key is a hash of the transcript, the steps (times already snapped to words) and the voice. A running or finished one is reused; a failed or dead one (still "processing" after 15 minutes) is taken over by a conditional update.
-- The ffmpeg binary is not in git. `infra/scripts/fetch-ffmpeg.sh` downloads a pinned build and checks it against the publisher's md5 (the sha256 of what was used is logged); the deploy workflow runs it and sets `REQUIRE_FFMPEG=1`, so a deploy without the binary fails at synth. It handles untrusted audio, so keep it current (Dependabot cannot see it).
+- The ffmpeg binary is not in git. `infra/scripts/build-ffmpeg.sh` compiles a small audio-only one from the ffmpeg.org source, pinned by sha256; the deploy workflow runs it and sets `REQUIRE_FFMPEG=1`, so a deploy without the binary fails at synth. It reads untrusted files, so it has no network, video or playlist code, and every input is limited to the known audio formats and codecs. Dependabot cannot see the pin; a weekly workflow (`ffmpeg-release.yml`) fails when ffmpeg has a newer release. Details: `infra/layers/ffmpeg/README.md`.
 - Downloads: `get_audio` gives a presigned https link, 15 minutes, and logs who asked (never the link).
