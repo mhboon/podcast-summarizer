@@ -1,0 +1,29 @@
+{
+  "source_url": "https://media.zencast.fm/zap-test/rss",
+  "kind": "rss",
+  "audio_url": "https://media.zencast.fm/zap-test/555791fe-9080-4cf1-b90f-2c2bb5ab385a.mp3?source=feed",
+  "final_host": "podcdn.zencast.fm",
+  "audio_bytes": 166555584,
+  "audio_sha256": "bdadf936a85c650072977f5457c7d60b30e3652112116f2a225870c32cb91fa3",
+  "episode": {
+    "title": "AD aan het woord in de ZAP.",
+    "show": "Zitterd Allein Podcast",
+    "published": "2026-12-07",
+    "durationSec": 6940,
+    "description": "In de Zitterd Allein Podcast praten we je bij over alles rondom Fortuna Sittard. Deze week bespreken Jiry, Mike, Danny en Martijn Merks de afgelopen week en bespreken ze verder:\n\nFinancien\n\nToekomst\n\nrandzaken\n\nTe beluisteren via:\nhttps://podcasts.apple.com/nl/podcast/zitterd-allein-podcast/id1494220016\nhttps://open.spotify.com/show/3kUuoS7ks5WfjLL2NHZ9Qq\n\nSponsoren:\n\nRoso financiele diensten, https://rosofd.nl/\nPartners in mondzorg Sittard, https://www.pimsittard.nl/\nSchoonbrood occasions, https://www.schoonbroodoccasions.nl/",
+    "audioUrl": "https://media.zencast.fm/zap-test/555791fe-9080-4cf1-b90f-2c2bb5ab385a.mp3?source=feed",
+    "guid": "6bac953e-fb4f-41ab-ada2-6053a8298176"
+  },
+  "duration_probe_s": 6939.816,
+  "transcript": {
+    "engine": "faster-whisper",
+    "model": "small",
+    "language": "nl",
+    "duration_s": 6939.816,
+    "segments": 1346,
+    "cached": true
+  },
+  "corrections": 11,
+  "findings": 56,
+  "unclear_passages": 57
+}

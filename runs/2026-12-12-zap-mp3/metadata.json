@@ -1,0 +1,21 @@
+{
+  "source_url": "https://media.zencast.fm/zap-test/555791fe-9080-4cf1-b90f-2c2bb5ab385a.mp3?source=feed",
+  "kind": "mp3",
+  "audio_url": "https://media.zencast.fm/zap-test/555791fe-9080-4cf1-b90f-2c2bb5ab385a.mp3?source=feed",
+  "final_host": "podcdn.zencast.fm",
+  "audio_bytes": 166555584,
+  "audio_sha256": "bdadf936a85c650072977f5457c7d60b30e3652112116f2a225870c32cb91fa3",
+  "episode": null,
+  "duration_probe_s": 6939.816,
+  "transcript": {
+    "engine": "faster-whisper",
+    "model": "small",
+    "language": "nl",
+    "duration_s": 6939.816,
+    "segments": 1346,
+    "cached": true
+  },
+  "corrections": 11,
+  "findings": 71,
+  "unclear_passages": 57
+}

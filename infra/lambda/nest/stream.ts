@@ -1,8 +1,13 @@
 import { RTCPeerConnection, useAbsSendTime, useH264, useNACK, useOPUS, usePLI, useREMB, useSdesMid, useTransportWideCC, useTWCC } from 'werift';
-import { lastKeyframe, type VideoPacket } from './h264';
+import { bestKeyframe, type VideoPacket } from './h264';
 
-/** Nest starts at 640x360 and goes up to 1080p after a few seconds. */
-const RECORD_MS = 12_000;
+/**
+ * Nest starts at 640x360 and goes up to 1080p after a while: mostly within seconds, but not always. So watch for the
+ * first time, and then on until there is a whole picture at full width, or the second time is up.
+ */
+const MIN_MS = 12_000;
+const MAX_MS = 35_000;
+const FULL_WIDTH = 1920;
 const FIRST_PACKET_MS = 25_000;
 const KEYFRAME_EVERY_MS = 2_000;
 const MAX_PACKETS = 30_000;
@@ -10,8 +15,8 @@ const MAX_PACKETS = 30_000;
 /** Nest refuses the whole offer over the capitals werift writes here. */
 export const nestOffer = (sdp: string): string => sdp.replace(/ OPUS\/48000/g, ' opus/48000');
 
-/** Watches a camera for some seconds and returns the last good keyframe (H.264). `exchange` trades our offer for its answer. */
-export async function recordKeyframe(exchange: (offerSdp: string) => Promise<string>, recordMs = RECORD_MS): Promise<Buffer> {
+/** Watches a camera for some seconds and returns the best keyframe (H.264). `exchange` trades our offer for its answer. */
+export async function recordKeyframe(exchange: (offerSdp: string) => Promise<string>): Promise<Buffer> {
   const pc = new RTCPeerConnection({
     bundlePolicy: 'max-bundle',
     // Without bandwidth feedback (TWCC) the picture stays at 640x360.
@@ -47,13 +52,20 @@ export async function recordKeyframe(exchange: (offerSdp: string) => Promise<str
     await pc.setLocalDescription(await pc.createOffer());
     await pc.setRemoteDescription({ type: 'answer', sdp: await exchange(nestOffer(pc.localDescription!.sdp)) });
     await started;
-    await new Promise((resolve) => setTimeout(resolve, recordMs));
+    const from = Date.now();
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await pause(MIN_MS);
+    let best = bestKeyframe(packets);
+    while ((best?.width ?? 0) < FULL_WIDTH && Date.now() - from < MAX_MS) {
+      await pause(1_000);
+      best = bestKeyframe(packets);
+    }
+    console.log('video', JSON.stringify({ seconds: Math.round((Date.now() - from) / 1000), packets: packets.length, width: best?.width ?? 0 }));
+    if (!best) throw new Error(`No whole picture in ${packets.length} video packets`);
+    return best.data;
   } finally {
     clearTimeout(waiting);
     clearInterval(asking);
     await pc.close();
   }
-  const picture = lastKeyframe(packets);
-  if (!picture) throw new Error(`No whole picture in ${packets.length} video packets`);
-  return picture;
 }

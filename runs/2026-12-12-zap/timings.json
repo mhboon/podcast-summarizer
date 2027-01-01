@@ -1,0 +1,8 @@
+{
+  "resolve_s": 5.4,
+  "download_s": 3.2,
+  "summarize_s": 342.8,
+  "verify_s": 117.1,
+  "transcribe_original_s": 1829.2,
+  "audio": "01:55:39"
+}
