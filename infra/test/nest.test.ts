@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { capture, photoKeys, tooDark } from '../lambda/nest/capture';
 import { afterLogin, finishConnect, startConnect } from '../lambda/nest/connect';
 import type { CaptureDeps, NestConnection, Picture } from '../lambda/nest/deps';
-import { lastKeyframe, type VideoPacket } from '../lambda/nest/h264';
+import { bestKeyframe, widthOf, type VideoPacket } from '../lambda/nest/h264';
 import { nestOffer } from '../lambda/nest/stream';
 import type { Deps } from '../lambda/mcp/deps';
 import { route } from '../lambda/mcp/http';
@@ -151,17 +151,34 @@ test('the last whole keyframe is used, whatever the order of the packets, also w
   const start = 65533;
   const packets = [delta(start, 1), ...keyframePackets(start + 1, 2, 0xa1), delta(start + 4, 3), ...keyframePackets(start + 5, 4, 0xb2), delta(start + 8, 5)];
   const shuffled = [packets[0], ...packets.slice(1).reverse()];
-  const found = lastKeyframe(shuffled)!;
+  const found = bestKeyframe(shuffled)!.data;
   assert.ok(found.includes(0xb2) && !found.includes(0xa1));
-  assert.deepEqual(lastKeyframe([...shuffled, packets[6]]), found, 'a packet sent twice changes nothing');
+  assert.deepEqual(bestKeyframe([...shuffled, packets[6]])!.data, found, 'a packet sent twice changes nothing');
 });
 
 test('a keyframe with a lost packet is passed over', () => {
   const packets = [delta(10, 1), ...keyframePackets(11, 2, 0xa1), delta(14, 3), ...keyframePackets(15, 4, 0xb2)];
-  const lost = (seq: number) => lastKeyframe(packets.filter((p) => p.sequenceNumber !== seq));
-  for (const seq of [15, 16, 17]) assert.ok(lost(seq)?.includes(0xa1), `without ${seq}`);
-  assert.equal(lastKeyframe([delta(1, 1), delta(2, 2)]), null);
-  assert.equal(lastKeyframe([]), null);
+  const lost = (seq: number) => bestKeyframe(packets.filter((p) => p.sequenceNumber !== seq));
+  for (const seq of [15, 16, 17]) assert.ok(lost(seq)?.data.includes(0xa1), `without ${seq}`);
+  assert.equal(bestKeyframe([delta(1, 1), delta(2, 2)]), null);
+  assert.equal(bestKeyframe([]), null);
+});
+
+/** The start of a real baseline SPS, up to the width: that many blocks of 16 pixels. */
+function spsOfWidth(blocks: number): number[] {
+  const value = blocks.toString(2);
+  // ids and counts that are 0 are one bit "1"; picture order type 2 is "011"
+  const bits = `1${'1'}011${'1'}0${'0'.repeat(value.length - 1)}${value}1`;
+  const padded = bits.padEnd(Math.ceil(bits.length / 8) * 8, '0');
+  return [0x67, 66, 0, 40, ...padded.match(/.{8}/g)!.map((b) => parseInt(b, 2))];
+}
+
+test('a sharper keyframe wins from a later small one', () => {
+  const sized = (seq: number, ts: number, id: number, blocks: number) => keyframePackets(seq, ts, id).map((p, i) => (i ? p : { ...p, payload: Buffer.from(spsOfWidth(blocks)) }));
+  const best = bestKeyframe([delta(10, 1), ...sized(11, 2, 0xa1, 120), ...sized(14, 3, 0xb2, 40)])!;
+  assert.equal(best.width, 1920);
+  assert.ok(best.data.includes(0xa1));
+  assert.equal(widthOf(Buffer.from('not video')), 0);
 });
 
 test('the connect and privacy pages answer; the sign-in is tied to the browser', async () => {

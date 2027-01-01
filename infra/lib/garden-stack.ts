@@ -58,7 +58,7 @@ export class PodcastSummarizerGardenStack extends Stack {
     const captureFn = new NodejsFunction(this, 'CaptureFn', {
       entry: path.join(__dirname, '../lambda/nest/handler.ts'),
       runtime: lambda.Runtime.NODEJS_26_X,
-      // About 20 seconds per camera.
+      // About 20 seconds per camera, and at most about 80.
       timeout: Duration.minutes(4),
       memorySize: 1024,
       retryAttempts: 1,
