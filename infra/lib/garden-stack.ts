@@ -30,6 +30,8 @@ export const nestParameterArns = (stack: Stack): string[] =>
 export class PodcastSummarizerGardenStack extends Stack {
   public readonly connectionsTable: dynamodb.Table;
   public readonly bucket: s3.Bucket;
+  public readonly notesTable: dynamodb.Table;
+  public readonly captureFn: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: GardenStackProps) {
     super(scope, id, props);
@@ -55,6 +57,17 @@ export class PodcastSummarizerGardenStack extends Stack {
       deletionProtection: true,
     });
 
+    // Advice and observations, one item per note, kept until someone removes them.
+    this.notesTable = new dynamodb.Table(this, 'NotesTable', {
+      tableName: 'PodcastSummarizerGardenNotes',
+      partitionKey: { name: 'userId', type: dynamodb.AttributeType.STRING },
+      sortKey: { name: 'createdAt', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: RemovalPolicy.RETAIN,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      deletionProtection: true,
+    });
+
     const captureFn = new NodejsFunction(this, 'CaptureFn', {
       entry: path.join(__dirname, '../lambda/nest/handler.ts'),
       runtime: lambda.Runtime.NODEJS_26_X,
@@ -70,8 +83,9 @@ export class PodcastSummarizerGardenStack extends Stack {
         TOKEN_KEY_ID: storage.spotifyKey.keyArn,
       },
     });
-    // Read the connections, and remove one that Google has ended; add photos, never read or delete them.
-    this.connectionsTable.grant(captureFn, 'dynamodb:Scan', 'dynamodb:DeleteItem');
+    this.captureFn = captureFn;
+    // Read the connections, note how a round went, and remove one that Google has ended; add photos, never read or delete them.
+    this.connectionsTable.grant(captureFn, 'dynamodb:Scan', 'dynamodb:UpdateItem', 'dynamodb:DeleteItem');
     for (const prefix of Object.values(PHOTO_PREFIX)) captureFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObject'], resources: [this.bucket.arnForObjects(`${prefix}*`)] }));
     storage.spotifyKey.grant(captureFn, 'kms:Decrypt');
     captureFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: nestParameterArns(this) }));

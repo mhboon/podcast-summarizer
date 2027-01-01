@@ -39,6 +39,6 @@ test('the capture Lambda is outside a VPC, has ffmpeg, and logs for a month', ()
 test('it can add photos but not read or delete them, and only decrypt with the key', () => {
   const statements = Object.values(t.findResources('AWS::IAM::Policy')).flatMap((p) => (p as { Properties: { PolicyDocument: { Statement: { Action: string | string[]; Resource: unknown }[] } } }).Properties.PolicyDocument.Statement);
   const actions = statements.flatMap((s) => s.Action).sort();
-  assert.deepEqual([...new Set(actions)], ['dynamodb:DeleteItem', 'dynamodb:Scan', 'kms:Decrypt', 'lambda:InvokeFunction', 's3:PutObject', 'ssm:GetParameter']);
+  assert.deepEqual([...new Set(actions)], ['dynamodb:DeleteItem', 'dynamodb:Scan', 'dynamodb:UpdateItem', 'kms:Decrypt', 'lambda:InvokeFunction', 's3:PutObject', 'ssm:GetParameter']);
   for (const s of statements.filter((x) => [x.Action].flat().includes('ssm:GetParameter'))) assert.match(JSON.stringify(s.Resource), /parameter\/podcast-summarizer\/nest\//);
 });

@@ -185,7 +185,7 @@ CDK v2 in `infra/` (an npm workspace), region eu-west-1, `NodejsFunction` Lambda
 | `PodcastSummarizerAuthStack` | Cognito user pool, MCP app client. |
 | `PodcastSummarizerStorageStack` | S3 buckets with lifecycle rules, `Jobs` and `Artifacts` tables. |
 | `PodcastSummarizerPipelineStack` | Step Functions workflow, step Lambdas, EventBridge rule, audio Lambda with ffmpeg layer. |
-| `PodcastSummarizerGardenStack` | Photo bucket, Nest connections table, capture Lambda with its own small ffmpeg layer, schedule. |
+| `PodcastSummarizerGardenStack` | Photo bucket, Nest connections and garden notes tables, capture Lambda with its own small ffmpeg layer, schedule. |
 | `PodcastSummarizerMcpStack` | MCP Lambda, HTTP API on `podcast.<zone>`, certificate, Route 53 alias, signing secret. |
 
 CDK is already bootstrapped in the account.
@@ -250,10 +250,10 @@ memory. No Garmin data is stored.
 
 ## Garden photos
 
-Stills from two Nest cameras, so that Claude can give gardening advice later (issue #33). Code in `infra/lambda/nest/`.
+Stills from two Nest cameras, so that Claude can give gardening advice (issue #33). Code in `infra/lambda/nest/`.
 
 - **Flow**: EventBridge Scheduler (01, 05, 09, 13, 17 and 21:00, `Europe/Amsterdam`) → `CaptureFn` → Google's Smart
-  Device Management API → about 12 seconds of WebRTC video → the last keyframe that arrived whole → JPEG at full size and
+  Device Management API → 12 to 35 seconds of WebRTC video, until there is a picture at full width → the widest keyframe that arrived whole → JPEG at full size and
   at 1024 px. No video or sound is kept.
 - **Cameras** are picked by their room in Google Home (`CAMERAS` in `config.ts`). Any other camera on the account is
   never opened.
@@ -266,11 +266,16 @@ Stills from two Nest cameras, so that Claude can give gardening advice later (is
   `PodcastSummarizerNestConnections`, encrypted with the shared token key under its own encryption context;
   `invalid_grant` deletes it.
 - **Network**: the Lambda is outside a VPC, where it has outbound UDP without a NAT gateway. Its only address there is a
-  link-local one, which `werift` must be told to use. **[verify]** after the first deploy; if UDP does not get through,
-  the fallback is a scheduled Fargate task.
+  link-local one, which `werift` must be told to use. Confirmed in Lambda on 2027-01-01, so no Fargate task is needed.
 - **Found out by trying**: Nest refuses an offer that says `OPUS` instead of `opus`, and stays at 640x360 unless the
   receiver sends bandwidth feedback (TWCC).
-- Not built yet: the MCP tools to read the photos, and the advice notes.
+- **Tools** (`garden_*`, in `tools.ts`): status, take photos now, list and get photos (as MCP images), save and list notes.
+  Keys are always built from the caller's own `sub`; ids from the client must match a strict pattern. An answer holds at
+  most 10 small or 3 full-size photos and stays under Lambda's 6 MB.
+- **Photos on request** take longer than an MCP call may, so `garden_take_photos` starts `CaptureFn` for that one person
+  and returns; the result per camera is kept on the connection item, where `garden_status` reads it. At most 20 a day.
+  They are never used as the weekly photo, so those all show the same time of day.
+- **Notes** are in `PodcastSummarizerGardenNotes`, per person, without expiry.
 
 ## Open points
 

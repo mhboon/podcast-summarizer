@@ -11,6 +11,7 @@ import * as route53 from 'aws-cdk-lib/aws-route53';
 import * as targets from 'aws-cdk-lib/aws-route53-targets';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
+import { PHOTO_PREFIX } from '../lambda/nest/config';
 import { PREFIX } from '../lambda/shared/retention';
 import { PARAMETERS } from '../lambda/spotify/parameters';
 import type { PodcastSummarizerAuthStack } from './auth-stack';
@@ -80,6 +81,9 @@ export class PodcastSummarizerMcpStack extends Stack {
         SPOTIFY_WORKER_FUNCTION: worker.functionName,
         GARMIN_KEYS_TABLE: storage.garminKeysTable.tableName,
         NEST_CONNECTIONS_TABLE: garden.connectionsTable.tableName,
+        GARDEN_BUCKET: garden.bucket.bucketName,
+        GARDEN_NOTES_TABLE: garden.notesTable.tableName,
+        GARDEN_CAPTURE_FUNCTION: garden.captureFn.functionName,
         TOKEN_KEY_ID: storage.spotifyKey.keyArn,
         STATE_MACHINE_ARN: pipeline.stateMachine.stateMachineArn,
         AUDIO_FUNCTION: pipeline.audioFn.functionName,
@@ -121,8 +125,11 @@ export class PodcastSummarizerMcpStack extends Stack {
     // Garmin: only the MCP function reads keys; it may delete one when the person disconnects.
     storage.garminKeysTable.grant(fn, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:DeleteItem');
 
-    // Nest: this function only stores a new connection; the capture Lambda in the garden stack uses it.
-    garden.connectionsTable.grant(fn, 'dynamodb:PutItem');
+    // Garden: store a new connection and see how it is doing, read photos, write and read notes, and start a round of photos.
+    garden.connectionsTable.grant(fn, 'dynamodb:GetItem', 'dynamodb:PutItem');
+    garden.notesTable.grant(fn, 'dynamodb:PutItem', 'dynamodb:Query');
+    for (const prefix of Object.values(PHOTO_PREFIX)) garden.bucket.grantRead(fn, `${prefix}*`);
+    garden.captureFn.grantInvoke(fn);
     fn.addToRolePolicy(new iam.PolicyStatement({ actions: ['ssm:GetParameter'], resources: nestParameterArns(this) }));
 
     const zone = route53.HostedZone.fromHostedZoneAttributes(this, 'Zone', { hostedZoneId: props.hostedZoneId, zoneName: props.zoneName });

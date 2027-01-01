@@ -12,6 +12,20 @@ export interface NestConnection {
   /** The Google refresh token, encrypted; never leaves the server. */
   sealed: string;
   connectedAt: string;
+  lastRound?: Round;
+}
+
+/** How the last round of photos went, for garden_status. */
+export interface Round {
+  /** When it was planned or asked for (ISO). */
+  at: string;
+  cameras: { camera: string; result: 'kept' | 'too_dark' | 'failed' | 'not_shared'; photo?: string }[];
+}
+
+export interface GardenNote {
+  userId: string;
+  createdAt: string;
+  text: string;
 }
 
 export interface NestDeps {
@@ -38,8 +52,23 @@ export interface CaptureDeps extends NestDeps {
   listConnections(): Promise<NestConnection[]>;
   /** Removes this connection, unless the person has connected again since. */
   deleteConnection(connection: NestConnection): Promise<void>;
+  putRound(connection: NestConnection, round: Round): Promise<void>;
   /** With `keepFirst`, an object that is already there stays as it is. */
   putPhoto(key: string, jpeg: Buffer, keepFirst?: boolean): Promise<void>;
   /** One picture from a stream: `exchange` trades our WebRTC offer for the camera's answer. */
   takePicture(exchange: (offerSdp: string) => Promise<string>): Promise<Picture>;
+}
+
+/** What the garden tools of the MCP server need. */
+export interface GardenDeps extends NestDeps {
+  getConnection(userId: string): Promise<NestConnection | null>;
+  /** Photo names under a prefix (no `.jpg`, no small ones), oldest first, from a date on. */
+  listPhotos(prefix: string, from: string): Promise<string[]>;
+  getPhoto(key: string): Promise<Buffer | null>;
+  /** Starts the capture Lambda for one person without waiting for it. */
+  startRound(userId: string, at: string): Promise<void>;
+  takeDailySlot(userId: string, day: string, max: number): Promise<boolean>;
+  putNote(note: GardenNote): Promise<void>;
+  /** Newest first. */
+  listNotes(userId: string, limit: number): Promise<GardenNote[]>;
 }

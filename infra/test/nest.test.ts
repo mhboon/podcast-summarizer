@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { capture, photoKeys, tooDark } from '../lambda/nest/capture';
 import { afterLogin, finishConnect, startConnect } from '../lambda/nest/connect';
-import type { CaptureDeps, NestConnection, Picture } from '../lambda/nest/deps';
+import type { CaptureDeps, GardenDeps, NestConnection, Picture } from '../lambda/nest/deps';
 import { bestKeyframe, widthOf, type VideoPacket } from '../lambda/nest/h264';
 import { nestOffer } from '../lambda/nest/stream';
 import type { Deps } from '../lambda/mcp/deps';
@@ -32,6 +32,7 @@ function fake(opts: { rooms?: string[]; revoked?: boolean; picture?: Picture; br
     putConnection: async (c) => void connections.set(c.userId, c),
     listConnections: async () => [...connections.values()],
     deleteConnection: async (c) => void connections.delete(c.userId),
+    putRound: async (c, lastRound) => void connections.set(c.userId, { ...c, lastRound }),
     putPhoto: async (key, jpeg, keepFirst) => {
       if (!keepFirst || !photos.has(key)) photos.set(key, jpeg);
     },
@@ -114,6 +115,16 @@ test('a broken camera does not cost the other its photo, but the round still fai
   await assert.rejects(capture(f.deps, MIDDAY), /1 photo/);
   assert.ok(f.photos.has('photos/u-me/2027-01-01T1300_back-door.jpg'));
   assert.ok(![...f.photos.keys()].some((k) => k.includes('front')));
+  assert.deepEqual(f.connections.get('u-me')!.lastRound, { at: MIDDAY.toISOString(), cameras: [{ camera: 'front-door', result: 'failed' }, { camera: 'back-door', result: 'kept', photo: '2027-01-01T1300_back-door' }] });
+});
+
+test('a round someone asked for is for them only, and is never the weekly photo', async () => {
+  const f = fake();
+  f.connections.set('u-other', { userId: 'u-other', sealed: 'u-other:refresh', connectedAt: '' });
+  await capture(f.deps, MIDDAY, 'u-other');
+  assert.equal(f.photos.size, 4);
+  assert.ok([...f.photos.keys()].every((k) => k.startsWith('photos/u-other/')));
+  assert.equal(f.connections.get('u-me')!.lastRound, undefined);
 });
 
 test('dark and night-vision pictures are not kept', async () => {
@@ -122,7 +133,16 @@ test('dark and night-vision pictures are not kept', async () => {
   const f = fake({ picture: { ...DAY, saturation: 0 } });
   await capture(f.deps, MIDDAY);
   assert.equal(f.photos.size, 0);
+  assert.ok(f.connections.get('u-me')!.lastRound!.cameras.every((c) => c.result === 'too_dark'));
   assert.equal(f.commands.filter((c) => c.startsWith('Stop')).length, 2);
+});
+
+test('when Nest does not answer at all, the round is recorded as failed', async () => {
+  const f = fake();
+  const real = f.deps.fetch;
+  f.deps.fetch = async (input, init) => (String(input).endsWith('/devices') ? new Response('{}', { status: 503 }) : real(input, init));
+  await assert.rejects(capture(f.deps, MIDDAY, 'u-me'));
+  assert.deepEqual(f.connections.get('u-me')!.lastRound, { at: MIDDAY.toISOString(), cameras: [{ camera: 'back-door', result: 'failed' }, { camera: 'front-door', result: 'failed' }] });
 });
 
 test('a connection Google has ended is removed', async () => {
@@ -183,7 +203,7 @@ test('a sharper keyframe wins from a later small one', () => {
 
 test('the connect and privacy pages answer; the sign-in is tied to the browser', async () => {
   const get = (rawPath: string) =>
-    route({ rawPath, headers: {}, requestContext: { http: { method: 'GET' } } } as never, async () => KEY, {} as Deps, undefined, undefined, fake().deps) as Promise<{ statusCode: number; headers: Record<string, string>; cookies?: string[]; body?: string }>;
+    route({ rawPath, headers: {}, requestContext: { http: { method: 'GET' } } } as never, async () => KEY, {} as Deps, undefined, undefined, fake().deps as unknown as GardenDeps) as Promise<{ statusCode: number; headers: Record<string, string>; cookies?: string[]; body?: string }>;
   const connect = await get('/nest/connect');
   assert.equal(connect.statusCode, 302);
   assert.match(connect.headers.location, /^https:\/\/login\.example\/oauth2\/authorize/);
