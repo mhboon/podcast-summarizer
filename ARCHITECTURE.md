@@ -1,4 +1,4 @@
-# Architecture (AWS design, nothing deployed)
+# Architecture (AWS design)
 
 Status: design only. Nothing here has been deployed. Items marked **[verify]** rest on something I could not confirm yet.
 

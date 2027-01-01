@@ -26,37 +26,33 @@ export function resolutionKey(sourceUrl: string, selector?: string): string {
 /** Audio by its own bytes. */
 export const audioKey = (audioSha256: string): string => `audio#${checkSha(audioSha256)}`;
 
-/** Names and terms handed to the engine change its output, so they are part of the key. Order and case do not matter. */
-export function vocabularyHash(terms: string[] | undefined): string {
-  const clean = [...new Set((terms ?? []).map((t) => t.trim().replace(/\s+/g, ' ').toLowerCase()).filter(Boolean))].sort();
-  return clean.length ? sha(clean.join('\n')).slice(0, 8) : 'none';
-}
+/** Stands where a vocabulary hash was once planned. It is part of every stored key: changing it orphans the transcripts already made. */
+const VOCABULARY = 'none';
 
 export interface TranscriptKeyParts {
   audioSha256: string;
   engine: string;
   /** "nl", "nl-NL" or "auto" */
   language?: string;
-  vocabulary?: string[];
 }
 
 function parts(p: TranscriptKeyParts) {
   if (!/^[a-z0-9-]{1,30}$/.test(p.engine)) throw new Error('Bad engine name');
   const language = (p.language ?? 'auto').trim().toLowerCase();
   if (!/^[a-z]{2,3}(-[a-z]{2,4})?$|^auto$/.test(language)) throw new Error('Bad language');
-  return { audio: checkSha(p.audioSha256), engine: p.engine, language, vocab: vocabularyHash(p.vocabulary) };
+  return { audio: checkSha(p.audioSha256), engine: p.engine, language };
 }
 
-/** The shared transcript: same audio, engine, language and vocabulary. */
+/** The shared transcript: same audio, engine and language. */
 export function transcriptKey(p: TranscriptKeyParts): string {
   const k = parts(p);
-  return `tr#${k.audio}#${k.engine}#${k.language}#${k.vocab}`;
+  return `tr#${k.audio}#${k.engine}#${k.language}#${VOCABULARY}`;
 }
 
 /** Where that transcript's JSON lives in the bucket. */
 export function transcriptS3Key(p: TranscriptKeyParts): string {
   const k = parts(p);
-  return `${PREFIX.transcript}${k.audio.slice(0, 16)}/${k.engine}-${k.language}-${k.vocab}.json`;
+  return `${PREFIX.transcript}${k.audio.slice(0, 16)}/${k.engine}-${k.language}-${VOCABULARY}.json`;
 }
 
 /** The extension is kept: Transcribe and humans both read the format from it. */

@@ -7,11 +7,7 @@ export interface Episode {
   show: string;
   /** ISO date (YYYY-MM-DD) */
   published: string | null;
-  durationSec: number | null;
-  /** Plain text, HTML stripped */
-  description: string;
   audioUrl: string;
-  guid: string | null;
 }
 
 export interface ResolvedSource {
@@ -43,35 +39,6 @@ const text = (v: unknown): string => {
   return String(v).trim();
 };
 
-const ENTITIES: Record<string, string> = { '&nbsp;': ' ', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&#039;': "'" };
-
-/**
- * HTML to plain text for feed descriptions. Tags are removed, then entities are decoded in ONE pass, so
- * "&amp;lt;" becomes "&lt;" and not "<" (no double decoding). "&lt;" and "&gt;" are deliberately left as they are:
- * decoding them could put a tag back into the text, and the result is only ever used as plain text.
- */
-export function stripHtml(html: string): string {
-  let s = html.replace(/<\s*(br|\/p|\/li|\/h\d)\s*\/?>/gi, '\n');
-  // Repeat until stable: removing one tag can join the pieces around it into a new one ("<scr<b>ipt>").
-  for (let prev = ''; prev !== s; ) {
-    prev = s;
-    s = s.replace(/<[^>]*>?/g, '');
-  }
-  return s
-    .replace(/&(?:nbsp|amp|quot|#0?39);/g, (m) => ENTITIES[m] ?? m)
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** "6940", "1:55:40" or "55:40" to seconds. */
-export function parseDuration(v: unknown): number | null {
-  const s = text(v);
-  if (!s) return null;
-  const parts = s.split(':').map(Number);
-  if (parts.some((n) => !Number.isFinite(n))) return null;
-  return parts.reduce((acc, n) => acc * 60 + n, 0);
-}
-
 export function parseFeed(xml: string): Episode[] {
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_', processEntities: true });
   let doc;
@@ -96,10 +63,7 @@ export function parseFeed(xml: string): Episode[] {
       title: cleanLabel(text(it.title)),
       show,
       published: d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null,
-      durationSec: parseDuration(it['itunes:duration']),
-      description: stripHtml(text(it['content:encoded']) || text(it.description)),
       audioUrl,
-      guid: text(it.guid) || null,
     });
   }
   if (!episodes.length) throw new UserError('The feed has no episodes with an audio enclosure.');

@@ -18,6 +18,3 @@ export function transcribeJobName(jobId: string): string {
   if (!/^[0-9a-zA-Z_-]{8,64}$/.test(jobId)) throw new Error('Bad job id');
   return `ps-${jobId}`;
 }
-
-/** Speaker labels on, up to ten voices; the transcript is written to our bucket under the scratch prefix. */
-export const TRANSCRIBE_SETTINGS = { ShowSpeakerLabels: true, MaxSpeakerLabels: 10 } as const;

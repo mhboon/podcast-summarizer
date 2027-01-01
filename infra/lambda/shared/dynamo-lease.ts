@@ -47,23 +47,3 @@ export function dynamoLeaseStore(db: Pick<DynamoDBDocumentClient, 'send'>, table
     },
   };
 }
-
-/** The owner extends its lease while it works. False if it no longer owns the work (someone took over). */
-export async function renewLease(db: Pick<DynamoDBDocumentClient, 'send'>, table: string, key: string, owner: string, leaseUntil: number): Promise<boolean> {
-  try {
-    await db.send(
-      new UpdateCommand({
-        TableName: table,
-        Key: { artifactKey: key },
-        UpdateExpression: 'SET leaseUntil = :lease',
-        ConditionExpression: '#o = :owner AND #s = :running',
-        ExpressionAttributeNames: { '#o': 'owner', '#s': 'status' },
-        ExpressionAttributeValues: { ':lease': leaseUntil, ':owner': owner, ':running': 'running' },
-      })
-    );
-    return true;
-  } catch (e) {
-    if ((e as { name?: string }).name === 'ConditionalCheckFailedException') return false;
-    throw e;
-  }
-}

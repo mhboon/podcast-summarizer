@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { dynamoLeaseStore, renewLease } from '../lambda/shared/dynamo-lease';
+import { dynamoLeaseStore } from '../lambda/shared/dynamo-lease';
 import { claimWork, isLive, type LeaseStore, type WorkItem } from '../lambda/shared/single-flight';
 
 /** The same rules as the DynamoDB condition, in memory, so the decision logic can be tested end to end. */
@@ -117,11 +117,4 @@ test('a lost claim is "false", any other error is raised', async () => {
     throw new Error('ProvisionedThroughputExceeded');
   });
   await assert.rejects(dynamoLeaseStore(boom.db, 'T').tryClaim('k', 'a', 1, 2, false), /Throughput/);
-});
-
-test('renewing a lease only works for its owner', async () => {
-  const ok = fakeDb(() => ({}));
-  assert.equal(await renewLease(ok.db, 'T', 'k', 'job-a', 5000), true);
-  assert.match(String(ok.sent[0].input.ConditionExpression), /#o = :owner AND #s = :running/);
-  assert.equal(await renewLease(fakeDb(lost).db, 'T', 'k', 'job-b', 5000), false);
 });

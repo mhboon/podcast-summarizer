@@ -16,9 +16,6 @@ export interface Segment {
   speaker?: string;
   /** Mean word confidence, 0..1 (Amazon Transcribe). */
   confidence?: number;
-  avg_logprob?: number;
-  no_speech_prob?: number;
-  compression_ratio?: number;
 }
 
 export interface Transcript {
@@ -28,7 +25,6 @@ export interface Transcript {
   segments: Segment[];
   /** Word-level timings; what audio clips are cut from. */
   words?: Word[];
-  timings?: { model_load_s: number; transcribe_s: number };
 }
 
 export function stamp(sec: number): string {
