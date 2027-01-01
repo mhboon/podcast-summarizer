@@ -185,6 +185,7 @@ CDK v2 in `infra/` (an npm workspace), region eu-west-1, `NodejsFunction` Lambda
 | `PodcastSummarizerAuthStack` | Cognito user pool, MCP app client. |
 | `PodcastSummarizerStorageStack` | S3 buckets with lifecycle rules, `Jobs` and `Artifacts` tables. |
 | `PodcastSummarizerPipelineStack` | Step Functions workflow, step Lambdas, EventBridge rule, audio Lambda with ffmpeg layer. |
+| `PodcastSummarizerGardenStack` | Photo bucket, Nest connections table, capture Lambda with its own small ffmpeg layer, schedule. |
 | `PodcastSummarizerMcpStack` | MCP Lambda, HTTP API on `podcast.<zone>`, certificate, Route 53 alias, signing secret. |
 
 CDK is already bootstrapped in the account.
@@ -246,6 +247,30 @@ Read-only tools on the same MCP server, using Garmin's Personal API. Each member
 after a Cognito sign-in (`/garmin/connect`), so it never passes through the MCP client. It is kept encrypted in
 `PodcastSummarizerGarminKeys` (the Spotify token key, separate encryption context); the 24-hour access tokens stay in
 memory. No Garmin data is stored.
+
+## Garden photos
+
+Stills from two Nest cameras, so that Claude can give gardening advice later (issue #33). Code in `infra/lambda/nest/`.
+
+- **Flow**: EventBridge Scheduler (01, 05, 09, 13, 17 and 21:00, `Europe/Amsterdam`) → `CaptureFn` → Google's Smart
+  Device Management API → about 12 seconds of WebRTC video → the last keyframe that arrived whole → JPEG at full size and
+  at 1024 px. No video or sound is kept.
+- **Cameras** are picked by their room in Google Home (`CAMERAS` in `config.ts`). Any other camera on the account is
+  never opened.
+- **Decoding** uses its own ffmpeg (H.264 in, JPEG out, nothing else), so the audio Lambda's stays free of video decoders.
+- **Dark photos** and grey night-vision pictures are thrown away by brightness and colour, not by the clock.
+- **Storage**: `photos/<sub>/` expires after 90 days; the first good midday photo of each week is also kept in
+  `weekly/<sub>/`, without expiry. Everything is filed under the Cognito `sub` of the person who connected the cameras
+  and is never shared with the group.
+- **Connecting** (`/nest/connect`, `/nest/callback`) works like Spotify. The refresh token is in
+  `PodcastSummarizerNestConnections`, encrypted with the shared token key under its own encryption context;
+  `invalid_grant` deletes it.
+- **Network**: the Lambda is outside a VPC, where it has outbound UDP without a NAT gateway. Its only address there is a
+  link-local one, which `werift` must be told to use. **[verify]** after the first deploy; if UDP does not get through,
+  the fallback is a scheduled Fargate task.
+- **Found out by trying**: Nest refuses an offer that says `OPUS` instead of `opus`, and stays at 640x360 unless the
+  receiver sends bandwidth feedback (TWCC).
+- Not built yet: the MCP tools to read the photos, and the advice notes.
 
 ## Open points
 

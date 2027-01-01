@@ -36,6 +36,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "aws-cdk-lib": "^2.275.0",
     "aws-jwt-verify": "^5.2.1",
-    "constructs": "^10.4.2"
+    "constructs": "^10.4.2",
+    "werift": "^0.29.5"
   }
 }

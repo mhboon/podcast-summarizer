@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { Duration, Size, Stack, type StackProps } from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
@@ -10,6 +9,7 @@ import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
 import type { Construct } from 'constructs';
 import { MEMORY_MB } from '../lambda/pipeline/handlers';
 import { PREFIX } from '../lambda/shared/retention';
+import { ffmpegLayer } from './ffmpeg-layer';
 import type { PodcastSummarizerStorageStack } from './storage-stack';
 
 export interface PipelineStackProps extends StackProps {
@@ -80,15 +80,6 @@ export class PodcastSummarizerPipelineStack extends Stack {
     bucket.grantDelete(ingestFn, `${PREFIX.tmp}*`);
 
     // ---- generated audio: one function with ffmpeg (a layer) and Polly. Not part of the transcription workflow.
-    const ffmpegDir = path.join(__dirname, '../layers/ffmpeg');
-    if (process.env.REQUIRE_FFMPEG === '1' && !existsSync(path.join(ffmpegDir, 'bin/ffmpeg'))) {
-      throw new Error('REQUIRE_FFMPEG=1 but layers/ffmpeg/bin/ffmpeg is missing. Run infra/scripts/build-ffmpeg.sh first.');
-    }
-    const ffmpegLayer = new lambda.LayerVersion(this, 'FfmpegLayer', {
-      code: lambda.Code.fromAsset(ffmpegDir, { exclude: ['README.md'] }),
-      description: 'Static audio-only ffmpeg at /opt/bin/ffmpeg',
-      compatibleRuntimes: [lambda.Runtime.NODEJS_26_X],
-    });
     const audioFn = new NodejsFunction(this, 'AudioFn', {
       entry: path.join(__dirname, '../lambda/audio/handler.ts'),
       runtime: lambda.Runtime.NODEJS_26_X,
@@ -96,7 +87,7 @@ export class PodcastSummarizerPipelineStack extends Stack {
       timeout: Duration.minutes(10),
       // The source audio (up to 400 MB) is copied here to be cut.
       ephemeralStorageSize: Size.gibibytes(2),
-      layers: [ffmpegLayer],
+      layers: [ffmpegLayer(this, 'audio')],
       logGroup: new logs.LogGroup(this, 'AudioFnLogs', { retention: logs.RetentionDays.ONE_MONTH }),
       // A run that fails is recorded as failed by itself; a retry would only pay twice.
       retryAttempts: 0,

@@ -44,6 +44,21 @@ Read only, and each member sees only their own account. There is nothing for the
 
 `garmin_disconnect` deletes the stored key. Garmin's terms do not allow commercial use of this API.
 
+## Garden photos
+
+Takes a photo with two Nest cameras six times a day and keeps the ones in daylight. Setup, once:
+
+1. **Google Cloud project**: enable the Smart Device Management API. In Google Auth Platform choose *External*, add the
+   scope `https://www.googleapis.com/auth/sdm.service`, and **publish the app**: in testing, the connection ends after
+   7 days. Create a *Web application* client with redirect URI `https://<MCP_DOMAIN>/nest/callback`.
+2. **[Device Access console](https://console.nest.google.com/device-access)** (US$5, once): create a project with that
+   client ID. Events (Pub/Sub) stay off.
+3. **SSM parameters** (type `SecureString`, region eu-west-1): `/podcast-summarizer/nest/project-id` (the Device Access
+   project, a UUID), `/podcast-summarizer/nest/client-id` and `/podcast-summarizer/nest/client-secret`.
+4. **Connect**: open `https://<MCP_DOMAIN>/nest/connect`, sign in, and turn on the cameras.
+
+Which rooms, when, and how long photos are kept is set in `infra/lambda/nest/config.ts`.
+
 ## Deploying (one-time setup, then on every merge)
 
 Every merge to `main` deploys, after the checks pass (documentation and skill changes are skipped; the workflow can

@@ -2,6 +2,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { readDomainConfig } from '../lib/config';
 import { PodcastSummarizerAuthStack } from '../lib/auth-stack';
+import { PodcastSummarizerGardenStack } from '../lib/garden-stack';
 import { PodcastSummarizerMcpStack } from '../lib/mcp-stack';
 import { PodcastSummarizerPipelineStack } from '../lib/pipeline-stack';
 import { PodcastSummarizerGithubOidcStack } from '../lib/github-oidc-stack';
@@ -32,11 +33,15 @@ const pipelineName = stackName('Pipeline');
 assertOwnStackName(pipelineName);
 const pipeline = new PodcastSummarizerPipelineStack(app, pipelineName, { env, storage });
 
+const gardenName = stackName('Garden');
+assertOwnStackName(gardenName);
+const garden = new PodcastSummarizerGardenStack(app, gardenName, { env, storage });
+
 // The MCP server needs a domain (certificate, DNS, sign-in return address), so it exists only when one is configured.
 if (domain) {
   const mcpName = stackName('Mcp');
   assertOwnStackName(mcpName);
-  new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, pipeline, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
+  new PodcastSummarizerMcpStack(app, mcpName, { env, auth, storage, pipeline, garden, hostedZoneId: domain.hostedZoneId, zoneName: domain.zoneName, mcpDomain: domain.mcpDomain });
 }
 
 // One-time manual bootstrap only (never deployed by CI); see lib/github-oidc-stack.ts.
