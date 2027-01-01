@@ -65,4 +65,20 @@ also be started by hand from `main`, Actions tab, Run workflow). It needs this s
 
 The role can assume the CDK bootstrap roles, which are shared with the other apps in the account, so it can in
 principle deploy any stack. Its protection is the trust condition (this repo, `main` only), the checks that run before it,
-and that the workflow names only `PodcastSummarizerMcpStack` and its dependencies.
+that only the deploy job can use it, which runs no project or dependency code except the CDK CLI, and that the
+workflow names only `PodcastSummarizerMcpStack` and its dependencies.
+
+A daily run deploys updates that Dependabot merged. Nobody watches that one, so it uses
+`cdk deploy --require-approval broadening`: a stack that would get new IAM permissions or an opened security group is not
+changed, and the run fails. Look at what changed (a dependency
+update?) **before you merge or start anything else**, because a run you start yourself, by merging or with Run workflow,
+deploys without asking. If it is fine, start the Deploy workflow by hand; running the failed run again keeps the check.
+
+What this does and does not stop:
+
+- It catches new statements in roles and policies, managed policies on a role or user, resource policies and security
+  group rules, as the CDK CLI shows them.
+- It does not catch changed Lambda code, a nested stack (the contents are not looked at), an IAM user or access key
+  without a policy, or newer types such as `AWS::IAM::UserPolicy`. So it stops accidents and simple tampering, not an
+  attacker who knows it is there.
+- Stacks deployed before the refused one stay deployed, and the files of the refused one are already in the CDK bucket.
