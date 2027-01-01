@@ -67,6 +67,24 @@ test('too many redirects stop with a clear error', async () => {
   }
 });
 
+test('a 7-hop redirect chain, as podcast trackers produce, is followed by default', async () => {
+  const server = createServer((req, res) => {
+    const hop = Number((req.url ?? '/0').slice(1));
+    if (hop < 7) res.writeHead(302, { location: `/${hop + 1}` }).end();
+    else res.writeHead(200, { 'content-type': 'audio/mpeg' }).end('ok');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  try {
+    const res = await safeGet(`http://127.0.0.1:${port}/0`, { allowPrivate: true });
+    assert.equal(res.status, 200);
+    assert.equal(res.finalUrl.pathname, '/7');
+    res.body.resume();
+  } finally {
+    server.close();
+  }
+});
+
 test('an http URL falls back to http when the host does not speak https', async () => {
   const server = createServer((_req, res) => void res.writeHead(200, { 'content-type': 'text/plain' }).end('ok'));
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));

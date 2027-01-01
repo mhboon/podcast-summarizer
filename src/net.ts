@@ -44,9 +44,13 @@ export function isPublicAddress(ip: string): boolean {
   return !blocked.check(ip, family === 4 ? 'ipv4' : 'ipv6');
 }
 
+/** Podcast audio links often pass through a chain of 6 or more tracking redirects before the real file. */
+const DEFAULT_MAX_REDIRECTS = 10;
+
 export interface GetOptions {
   /** TEST ONLY: skip the address and port checks (a local test server is on 127.0.0.1). */
   allowPrivate?: boolean;
+  /** Default 10. */
   maxRedirects?: number;
   /** Idle/connect timeout per request, ms. Default 30 000. */
   timeoutMs?: number;
@@ -114,7 +118,7 @@ export async function safeGet(url: string, opts: GetOptions = {}): Promise<GetRe
   } catch {
     throw new UserError(`"${url}" is not a valid URL.`);
   }
-  const max = opts.maxRedirects ?? 5;
+  const max = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   for (let i = 0; i <= max; i++) {
     checkUrl(current, opts);
     const res = await once(current, opts);
