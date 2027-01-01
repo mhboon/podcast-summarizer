@@ -11,6 +11,10 @@ on:
       - '**.md'
       - 'skills/**'
       - '.claude-plugin/**'
+  # Dependabot auto-merges use GITHUB_TOKEN, which does not trigger the push event above,
+  # so a daily run puts them live.
+  schedule:
+    - cron: "23 5 * * *"
   workflow_dispatch: {}
 
 permissions:
