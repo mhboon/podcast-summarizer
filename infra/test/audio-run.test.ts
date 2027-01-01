@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { UserError } from '../../src/errors';
@@ -23,8 +23,49 @@ const opts = { skip: haveFfmpeg ? false : 'ffmpeg is not installed here' };
 
 const KEY = 'gen#0123456789abcdef0123456789abcdef';
 const work = mkdtempSync(path.join(tmpdir(), 'audio-test-'));
-const tone = (file: string, seconds: number, hz: number) =>
-  execFileSync(process.env.FFMPEG_PATH!, ['-nostdin', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `sine=frequency=${hz}:sample_rate=44100`, '-t', String(seconds), '-ac', '2', '-c:a', 'libmp3lame', file]);
+const ffmpeg = (...args: string[]) => execFileSync(process.env.FFMPEG_PATH!, ['-nostdin', '-loglevel', 'error', '-y', ...args]);
+
+/** A stereo MP3 with a tone. The samples are made here: the ffmpeg of the layer has no tone generator. */
+function tone(file: string, seconds: number, hz: number) {
+  const rate = 44100;
+  const data = Buffer.alloc(seconds * rate * 4);
+  for (let i = 0; i < seconds * rate; i++) {
+    const v = Math.round(4000 * Math.sin((2 * Math.PI * hz * i) / rate));
+    data.writeInt16LE(v, i * 4);
+    data.writeInt16LE(v, i * 4 + 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0);
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write('WAVEfmt ', 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(2, 22);
+  head.writeUInt32LE(rate, 24);
+  head.writeUInt32LE(rate * 4, 28);
+  head.writeUInt16LE(4, 32);
+  head.writeUInt16LE(16, 34);
+  head.write('data', 36);
+  head.writeUInt32LE(data.length, 40);
+  writeFileSync(`${file}.wav`, Buffer.concat([head, data]));
+  ffmpeg('-i', `${file}.wav`, '-c:a', 'libmp3lame', file);
+}
+
+/** The arguments ffmpeg gets, taken by a stand-in program, so this needs no real ffmpeg. */
+async function argsOf(call: () => Promise<unknown>): Promise<string[]> {
+  const fake = path.join(work, 'fake-ffmpeg');
+  const seen = path.join(work, 'args');
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${seen}'\necho 'time=00:00:01.00' >&2\n`);
+  chmodSync(fake, 0o755);
+  const real = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = fake;
+  try {
+    await call();
+  } finally {
+    process.env.FFMPEG_PATH = real;
+  }
+  return readFileSync(seen, 'utf8').trimEnd().split('\n');
+}
 
 function setup(steps: AudioArtifact['steps'], over: { audioKey?: string | null; synthFails?: boolean } = {}) {
   const source = path.join(work, 'source.mp3');
@@ -124,6 +165,69 @@ test('an item that is not being processed is left alone (a second start does not
   await makeAudio(w.io, KEY, generatedS3Key, 1024);
   assert.equal(w.log.synth.length + w.log.uploaded.length, 0);
   assert.equal(w.log.failed, null);
+});
+
+test('every call that reads a file limits what ffmpeg may open, and takes one audio track', async () => {
+  const calls: Record<string, { call: () => Promise<unknown>; formats: string; codecs: string }> = {
+    cutClip: { call: () => ff.cutClip('/in', 1, 5, '/out.mp3'), formats: ff.FORMATS.join(','), codecs: ff.CODECS.join(',') },
+    normalize: { call: () => ff.normalize('/in', '/out.mp3'), formats: ff.FORMATS.join(','), codecs: ff.CODECS.join(',') },
+    durationOf: { call: () => ff.durationOf('/in'), formats: ff.FORMATS.join(','), codecs: ff.CODECS.join(',') },
+    join: { call: () => ff.join('/in', '/out.mp3'), formats: 'concat,mp3', codecs: 'mp3float' },
+  };
+  for (const [name, c] of Object.entries(calls)) {
+    const args = await argsOf(c.call);
+    const input = args.indexOf('-i');
+    assert.equal(args[input + 1], '/in', name);
+    assert.equal(args.lastIndexOf('-i'), input, `${name}: one input`);
+    // An option counts for the input that follows it, so it must come before -i.
+    for (const [option, value] of [['-protocol_whitelist', 'file'], ['-format_whitelist', c.formats], ['-codec_whitelist', c.codecs]]) {
+      const at = args.indexOf(option);
+      assert.ok(at >= 0 && at < input, `${name}: ${option} before -i`);
+      assert.equal(args[at + 1], value, `${name}: ${option}`);
+    }
+    const map = args.indexOf('-map');
+    assert.ok(map > input && args[map + 1] === '0:a:0', `${name}: first audio track only`);
+  }
+});
+
+test('the whitelists have audio only, and no format that points to other files', () => {
+  for (const f of ['hls', 'dash', 'concat', 'lavfi', 'image2', 'mpegts']) assert.ok(!ff.FORMATS.includes(f), f);
+  for (const c of ['magicyuv', 'h264', 'mjpeg', 'png', 'vp9']) assert.ok(!ff.CODECS.includes(c), c);
+});
+
+test('this ffmpeg knows every name in the whitelists (a wrong name would refuse good files)', opts, () => {
+  const names = (kind: string) => new Set(execFileSync(process.env.FFMPEG_PATH!, ['-hide_banner', kind], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }).split('\n').flatMap((l) => (l.trim().split(/\s+/).slice(1, 3).join(',')).split(',')));
+  const demuxers = names('-demuxers');
+  const decoders = names('-decoders');
+  for (const f of [...ff.FORMATS, 'concat']) assert.ok(demuxers.has(f), `format ${f}`);
+  for (const c of ff.CODECS) assert.ok(decoders.has(c), `codec ${c}`);
+});
+
+test('an MP3 with cover art can be cut: the picture is left out', opts, async () => {
+  const plain = path.join(work, 'plain.mp3');
+  tone(plain, 10, 440);
+  // ID3v2.3 tag with an APIC frame; the picture is not a valid one, since nothing should decode it
+  const picture = Buffer.concat([Buffer.from('\0image/png\0\x03\0', 'latin1'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2000, 1)]);
+  const frame = Buffer.alloc(10);
+  frame.write('APIC', 0);
+  frame.writeUInt32BE(picture.length, 4);
+  const size = frame.length + picture.length;
+  const tag = Buffer.from([0x49, 0x44, 0x33, 3, 0, 0, (size >> 21) & 127, (size >> 14) & 127, (size >> 7) & 127, size & 127]);
+  const withArt = path.join(work, 'art.mp3');
+  writeFileSync(withArt, Buffer.concat([tag, frame, picture, readFileSync(plain)]));
+  const out = path.join(work, 'art-clip.mp3');
+  await ff.cutClip(withArt, 2, 6, out);
+  assert.ok(Math.abs((await ff.durationOf(out)) - 4) < 0.2);
+});
+
+test('a playlist is refused, also when it points to a good local file', opts, async () => {
+  const good = path.join(work, 'plain.mp3');
+  tone(good, 10, 440);
+  const playlist = path.join(work, 'playlist');
+  writeFileSync(playlist, `#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\n${good}\n#EXT-X-ENDLIST\n`);
+  await assert.rejects(ff.cutClip(playlist, 1, 5, path.join(work, 'never.mp3')), /ffmpeg failed/);
+  await assert.rejects(ff.normalize(playlist, path.join(work, 'never.mp3')), /ffmpeg failed/);
+  await assert.rejects(ff.durationOf(playlist), /Could not read the length/);
 });
 
 test('concat lists quote paths, so a name with a quote cannot add a line', () => {

@@ -34,3 +34,22 @@ jobs:
       - name: Unit tests infra
         working-directory: infra
         run: npm test
+
+  # Builds the ffmpeg that a deploy would ship and runs the audio tests with it ("check" has no ffmpeg and skips those).
+  ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: Build ffmpeg
+        run: infra/scripts/build-ffmpeg.sh
+      - name: Audio tests
+        working-directory: infra
+        env:
+          FFMPEG_PATH: ${{ github.workspace }}/infra/layers/ffmpeg/bin/ffmpeg
+        run: node --import tsx --test test/audio-run.test.ts

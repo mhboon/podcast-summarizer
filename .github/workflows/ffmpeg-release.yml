@@ -1,0 +1,26 @@
+# Fails when ffmpeg has a newer release than the one pinned in infra/scripts/build-ffmpeg.sh, because Dependabot
+# cannot see that pin. GitHub mails the owner about a failed scheduled run; it fails every week until the pin is
+# updated (infra/layers/ffmpeg/README.md). Nothing is changed or deployed from here.
+name: ffmpeg release check
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Compare the pinned version with the newest release tag
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/^FFMPEG_VERSION="\(.*\)"$/\1/p' infra/scripts/build-ffmpeg.sh)
+          newest=$(git ls-remote --tags https://github.com/FFmpeg/FFmpeg 'n[0-9]*' | sed -nE 's#^.*refs/tags/n([0-9]+(\.[0-9]+)+)$#\1#p' | sort -V | tail -n 1)
+          [ -n "$pinned" ] && [ -n "$newest" ] || { echo "::error::could not read the pinned or the newest version"; exit 1; }
+          echo "pinned $pinned, newest $newest"
+          [ "$(printf '%s\n' "$pinned" "$newest" | sort -V | tail -n 1)" = "$pinned" ] || { echo "::error::ffmpeg $newest is out, this repo builds $pinned. See infra/layers/ffmpeg/README.md."; exit 1; }
