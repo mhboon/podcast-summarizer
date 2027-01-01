@@ -25,7 +25,7 @@ export function consentPage(clientName: string, redirectUri: string, request: st
   return page(
     'Connect to Podcast Summarizer',
     `<h1>Connect an app to Podcast Summarizer?</h1>
-<p><strong>${escapeHtml(clientName)}</strong> asks to start transcriptions, read transcripts, create audio and, if you connected Spotify, manage your playlists and, if you connected Garmin, read your Garmin health and activity data on your behalf, with your own access: nothing more than you can do yourself. Transcripts and generated audio are shared with the group.</p>
+<p><strong>${escapeHtml(clientName)}</strong> asks to start transcriptions, read transcripts, create audio and, if you connected Spotify, manage your playlists and, if you connected Garmin, read your Garmin health and activity data and, if you connected cameras, take and see photos of your garden on your behalf, with your own access: nothing more than you can do yourself. Transcripts and generated audio are shared with the group.</p>
 <p>After you sign in, you are sent back to <strong>${escapeHtml(describeTarget(redirectUri))}</strong>.<br><span class="muted">Full address: <code>${escapeHtml(redirectUri)}</code></span></p>
 <p class="muted">The app's name is chosen by the app itself and is not checked. Only continue if you just started this from an app you trust.</p>
 <form method="post" action="/authorize/consent">
@@ -69,7 +69,7 @@ export const privacyPage = (): string =>
     'Privacy',
     `<h1>Privacy</h1>
 <p>This is a private service for a small closed group. It has no advertising or tracking, and data is not sold or passed on to others.</p>
-<p><strong>Cameras (Google Nest).</strong> If you connect your cameras, the service takes a still photo from the garden cameras a few times a day, to help you look after the garden. No video or sound is kept. Photos are deleted after ${PHOTO_DAYS} days, except one per camera per week, which is kept to compare years. They are stored privately under your own account and not shared with other members.</p>
+<p><strong>Cameras (Google Nest).</strong> If you connect your cameras, the service takes a still photo from the garden cameras a few times a day, and when you ask for one, to help you look after the garden. No video or sound is kept. Photos are deleted after ${PHOTO_DAYS} days, except one per camera per week, which is kept to compare years. Photos and garden notes are stored privately under your own account and not shared with other members.</p>
 <p><strong>Access.</strong> Sign-in tokens for Google, Spotify and Garmin are stored encrypted and used only for what you connected them for. You can end the access to your cameras at any time in your <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer">Google account</a>.</p>
 <p>To have your data deleted, ask the person who gave you your account.</p>`
   );

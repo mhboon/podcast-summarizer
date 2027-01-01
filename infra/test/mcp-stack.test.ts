@@ -76,12 +76,12 @@ test('the Lambda may read jobs and create or update them, read and update artifa
   const puts = statements.filter((s) => [s.Action].flat().includes('dynamodb:PutItem'));
   assert.ok(puts.some((s) => JSON.stringify(s.Resource).includes('JobsTable')), 'jobs can be created');
   for (const s of puts) {
-    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table|GarminKeysTable|NestConnectionsTable/);
+    assert.match(JSON.stringify(s.Resource), /JobsTable|Spotify(Tokens|Builds|Cache)Table|GarminKeysTable|NestConnectionsTable|GardenStack.*NotesTable/);
     assert.ok(!JSON.stringify(s.Resource).includes('ArtifactsTable'), 'not on the artifacts table');
   }
-  // it may start the audio function (and only that one), and read generated audio and source audio (to link and to check it is there)
+  // it may start three functions, and read generated audio and source audio (to link and to check it is there)
   const invokes = statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('lambda:')));
-  assert.equal(invokes.length, 2); // the audio function and the playlist worker
+  assert.equal(invokes.length, 3); // the audio function, the playlist worker and the garden photos
   for (const s of invokes) assert.deepEqual([s.Action].flat(), ['lambda:InvokeFunction']);
   assert.ok(!JSON.stringify(invokes[0].Resource).includes('*') || JSON.stringify(invokes[0].Resource).includes('Fn::GetAtt') || JSON.stringify(invokes[0].Resource).includes('Fn::ImportValue'));
   const s3Reads = JSON.stringify(statements.filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:'))));

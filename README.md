@@ -46,7 +46,8 @@ Read only, and each member sees only their own account. There is nothing for the
 
 ## Garden photos
 
-Takes a photo with two Nest cameras six times a day and keeps the ones in daylight. Setup, once:
+Takes a photo with two Nest cameras six times a day and keeps the ones in daylight. Claude can look at them, take new
+ones when asked, and keep notes of its advice (tools `garden_*`). Setup, once:
 
 1. **Google Cloud project**: enable the Smart Device Management API. In Google Auth Platform choose *External*, add the
    scope `https://www.googleapis.com/auth/sdm.service`, and **publish the app**: in testing, the connection ends after

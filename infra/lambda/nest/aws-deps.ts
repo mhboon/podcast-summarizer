@@ -12,7 +12,7 @@ export function env(name: string): string {
   return v;
 }
 
-export const document = () => DynamoDBDocumentClient.from(new DynamoDBClient({}));
+export const document = (removeUndefinedValues = false) => DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues } });
 
 /** What the connect pages need. The capture Lambda adds to it in capture-deps.ts, so this one stays free of WebRTC. */
 export function nestAwsDeps(db = document()): NestDeps {

@@ -1,5 +1,5 @@
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { DeleteCommand, paginateScan } from '@aws-sdk/lib-dynamodb';
+import { DeleteCommand, paginateScan, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { document, env, nestAwsDeps } from './aws-deps';
 import type { CaptureDeps, NestConnection } from './deps';
 import { toPicture } from './picture';
@@ -7,7 +7,7 @@ import { recordKeyframe } from './stream';
 
 /** What the capture Lambda needs on top. */
 export function captureAwsDeps(): CaptureDeps {
-  const db = document();
+  const db = document(true);
   const s3 = new S3Client({});
   const TableName = env('NEST_CONNECTIONS_TABLE');
   return {
@@ -22,6 +22,13 @@ export function captureAwsDeps(): CaptureDeps {
         .send(new DeleteCommand({ TableName, Key: { userId }, ConditionExpression: 'sealed = :sealed', ExpressionAttributeValues: { ':sealed': sealed } }))
         .catch((e: unknown) => {
           if ((e as { name?: string }).name !== 'ConditionalCheckFailedException') throw e;
+        });
+    },
+    async putRound({ userId, sealed }, round) {
+      await db
+        .send(new UpdateCommand({ TableName, Key: { userId }, UpdateExpression: 'SET lastRound = :r', ConditionExpression: 'sealed = :sealed', ExpressionAttributeValues: { ':r': round, ':sealed': sealed } }))
+        .catch((e: unknown) => {
+          if ((e as { name?: string }).name !== 'ConditionalCheckFailedException') throw e; // disconnected or connected again meanwhile
         });
     },
     async putPhoto(key, jpeg, keepFirst) {

@@ -1,6 +1,6 @@
 import { AccessRevoked, findCameras, startStream, stopStream, tokenCall, type Camera } from './client';
 import { CAMERAS, MIDDAY_HOUR, PHOTO_PREFIX, TIME_ZONE } from './config';
-import type { CaptureDeps, NestApp, NestConnection, Picture } from './deps';
+import type { CaptureDeps, NestApp, NestConnection, Picture, Round } from './deps';
 
 /** Below these a photo is no use for looking at plants: too dark, or the grey picture of night vision. */
 const MIN_BRIGHTNESS = 35;
@@ -20,7 +20,8 @@ export function photoKeys(userId: string, camera: string, at: Date, timeZone = T
   return { recent, weekly: `${PHOTO_PREFIX.weekly}${userId}/${monday.toISOString().slice(0, 10)}_${slug(camera)}` };
 }
 
-async function photograph(deps: CaptureDeps, token: string, userId: string, camera: Camera, at: Date): Promise<void> {
+/** The photo's name, or null when it was too dark to keep. */
+async function photograph(deps: CaptureDeps, token: string, userId: string, camera: Camera, at: Date, scheduled: boolean): Promise<string | null> {
   let session: string | undefined;
   let picture: Picture;
   try {
@@ -36,16 +37,17 @@ async function photograph(deps: CaptureDeps, token: string, userId: string, came
   const info = { camera: camera.name, brightness: picture.brightness, saturation: picture.saturation, bytes: picture.full.length };
   if (tooDark(picture)) {
     console.log('too dark, not kept', JSON.stringify(info));
-    return;
+    return null;
   }
   const { recent, weekly } = photoKeys(userId, camera.name, at);
   await Promise.all([deps.putPhoto(`${recent}.jpg`, picture.full), deps.putPhoto(`${recent}.small.jpg`, picture.small)]);
-  // The first good midday photo of the week stays.
-  if (weekly) await Promise.all([deps.putPhoto(`${weekly}.jpg`, picture.full, true), deps.putPhoto(`${weekly}.small.jpg`, picture.small, true)]);
+  // The first good midday photo of the week stays. Only from the schedule, so that every week is the same time of day.
+  if (weekly && scheduled) await Promise.all([deps.putPhoto(`${weekly}.jpg`, picture.full, true), deps.putPhoto(`${weekly}.small.jpg`, picture.small, true)]);
   console.log('photo kept', JSON.stringify(info));
+  return recent.slice(recent.lastIndexOf('/') + 1);
 }
 
-async function forPerson(deps: CaptureDeps, app: NestApp, connection: NestConnection, at: Date): Promise<number> {
+async function forPerson(deps: CaptureDeps, app: NestApp, connection: NestConnection, at: Date, scheduled: boolean): Promise<number> {
   const refresh = await deps.open(connection.userId, connection.sealed);
   let token: string;
   try {
@@ -57,28 +59,34 @@ async function forPerson(deps: CaptureDeps, app: NestApp, connection: NestConnec
   const cameras = await findCameras(deps, app, token, CAMERAS);
   const missing = CAMERAS.filter((name) => !cameras.some((c) => c.name === name));
   if (missing.length) console.warn('cameras not shared or renamed:', missing.join(', '));
-  let failed = 0;
+  const round: Round = { at: at.toISOString(), cameras: missing.map((name) => ({ camera: slug(name), result: 'not_shared' })) };
   // One at a time: two video streams at once compete for the same bandwidth.
   for (const camera of cameras) {
     try {
-      await photograph(deps, token, connection.userId, camera, at);
+      const photo = await photograph(deps, token, connection.userId, camera, at, scheduled);
+      round.cameras.push({ camera: slug(camera.name), ...(photo ? { result: 'kept', photo } : { result: 'too_dark' }) });
     } catch (e) {
-      failed++;
+      round.cameras.push({ camera: slug(camera.name), result: 'failed' });
       console.error('no photo', camera.name, e instanceof Error ? e.message : 'unknown error');
     }
   }
-  return failed;
+  await deps.putRound(connection, round);
+  return round.cameras.filter((c) => c.result === 'failed').length;
 }
 
-/** One round: every camera of everyone who connected. Fails at the end if anything failed, so Lambda tries once more. */
-export async function capture(deps: CaptureDeps, at: Date): Promise<void> {
-  const connections = await deps.listConnections();
+/** One round: every camera of everyone who connected, or of one person who asked (`only`). Fails at the end if anything failed, so Lambda tries once more. */
+export async function capture(deps: CaptureDeps, at: Date, only?: string): Promise<void> {
+  const connections = (await deps.listConnections()).filter((c) => only === undefined || c.userId === only);
   if (!connections.length) return console.log('nobody has connected a camera');
   const app = await deps.app();
   let failed = 0;
   for (const connection of connections) {
-    failed += await forPerson(deps, app, connection, at).catch((e: unknown) => {
+    failed += await forPerson(deps, app, connection, at, only === undefined).catch(async (e: unknown) => {
       console.error('connection failed', e instanceof Error ? e.message : 'unknown error');
+      // So that whoever asked does not keep waiting. A connection that was removed stays removed.
+      if (!(e instanceof AccessRevoked)) {
+        await deps.putRound(connection, { at: at.toISOString(), cameras: CAMERAS.map((name) => ({ camera: slug(name), result: 'failed' })) }).catch(() => console.error('round not recorded'));
+      }
       return 1;
     });
   }

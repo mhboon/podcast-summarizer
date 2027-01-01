@@ -9,14 +9,27 @@ export interface ToolDef {
   annotations?: Record<string, unknown>;
 }
 
-export interface ToolResult {
-  content: { type: 'text'; text: string }[];
+export interface TextContent {
+  type: 'text';
+  text: string;
+}
+
+export interface ImageContent {
+  type: 'image';
+  /** base64 */
+  data: string;
+  mimeType: string;
+}
+
+/** Text, unless a tool says it also gives images. */
+export interface ToolResult<Content = TextContent> {
+  content: Content[];
   isError?: boolean;
 }
 
 export interface Backend {
   tools: ToolDef[];
-  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
+  callTool(name: string, args: Record<string, unknown>): Promise<ToolResult<TextContent | ImageContent>>;
 }
 
 /** A batch is many tool calls in one request, past the per-request throttle. MCP no longer has batches. */

@@ -7,7 +7,8 @@ import * as garmin from '../garmin/connect';
 import type { GarminDeps } from '../garmin/deps';
 import { GARMIN_INSTRUCTIONS, GARMIN_TOOLS, isGarminTool, runGarminTool } from '../garmin/tools';
 import * as nest from '../nest/connect';
-import type { NestDeps } from '../nest/deps';
+import type { GardenDeps } from '../nest/deps';
+import { GARDEN_INSTRUCTIONS, GARDEN_TOOLS, isGardenTool, runGardenTool } from '../nest/tools';
 import { afterLogin, finishConnect, isConnectState, startConnect } from '../spotify/connect';
 import type { SpotifyDeps } from '../spotify/deps';
 import { isSpotifyTool, runSpotifyTool, SPOTIFY_INSTRUCTIONS, SPOTIFY_TOOLS } from '../spotify/tools';
@@ -72,7 +73,7 @@ export async function route(
   deps: Deps,
   spotify?: SpotifyDeps,
   garminDeps?: GarminDeps,
-  nestDeps?: NestDeps
+  gardenDeps?: GardenDeps
 ): Promise<APIGatewayProxyResultV2> {
   const base = env('MCP_BASE');
   const cognito = { base: env('COGNITO_BASE'), clientId: env('MCP_CLIENT_ID'), callback: `${base}/callback` };
@@ -145,13 +146,13 @@ export async function route(
     }
   }
   // --- connecting Nest cameras: Cognito sign-in first, then Google (see lambda/nest/connect.ts)
-  if (nestDeps && method === 'GET' && path === '/nest/connect') {
+  if (gardenDeps && method === 'GET' && path === '/nest/connect') {
     const r = nest.startConnect(await key(), cognito);
     return redirect(r.location, [setBinding(r.nonce)]);
   }
-  if (nestDeps && method === 'GET' && path === '/nest/callback') {
+  if (gardenDeps && method === 'GET' && path === '/nest/callback') {
     try {
-      const r = await nest.finishConnect(event.queryStringParameters ?? {}, readCookies(event), await key(), nestDeps);
+      const r = await nest.finishConnect(event.queryStringParameters ?? {}, readCookies(event), await key(), gardenDeps);
       return 'error' in r ? html(400, errorPage(r.error)) : html(200, nestConnectedPage(r.cameras, r.missing), [clearBinding(r.cookie)]);
     } catch (e) {
       return connectFailed(e, 'nest');
@@ -168,9 +169,9 @@ export async function route(
         return connectFailed(e, 'garmin');
       }
     }
-    if (nestDeps && nest.isConnectState(query.state, await key())) {
+    if (gardenDeps && nest.isConnectState(query.state, await key())) {
       try {
-        const step = await nest.afterLogin(query, readCookies(event), await key(), cognito, nestDeps);
+        const step = await nest.afterLogin(query, readCookies(event), await key(), cognito, gardenDeps);
         return 'error' in step ? html(400, errorPage(step.error)) : redirect(step.location, [setBinding(step.nonce)]);
       } catch (e) {
         return connectFailed(e, 'nest');
@@ -218,16 +219,17 @@ export async function route(
       return json(400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
     }
     const backend: Backend = {
-      tools: [...TOOLS, ...(spotify ? SPOTIFY_TOOLS : []), ...(garminDeps ? GARMIN_TOOLS : [])],
+      tools: [...TOOLS, ...(spotify ? SPOTIFY_TOOLS : []), ...(garminDeps ? GARMIN_TOOLS : []), ...(gardenDeps ? GARDEN_TOOLS : [])],
       callTool: (name, args) => {
         if (spotify && isSpotifyTool(name)) return runSpotifyTool(ctx, name, args, spotify);
         if (garminDeps && isGarminTool(name)) return runGarminTool(ctx, name, args, garminDeps);
+        if (gardenDeps && isGardenTool(name)) return runGardenTool(ctx, name, args, gardenDeps);
         return runTool(ctx, name, args, deps);
       },
     };
     const messages = Array.isArray(message) ? message : [message];
     if (messages.length === 0) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } });
-    const instructions = [spotify && SPOTIFY_INSTRUCTIONS, garminDeps && GARMIN_INSTRUCTIONS].filter(Boolean).join('\n\n');
+    const instructions = [spotify && SPOTIFY_INSTRUCTIONS, garminDeps && GARMIN_INSTRUCTIONS, gardenDeps && GARDEN_INSTRUCTIONS].filter(Boolean).join('\n\n');
     const batch = await handleBatch(messages, backend, 'podcast-summarizer', instructions || undefined);
     if ('tooMany' in batch) return json(400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: `At most ${MAX_BATCH} messages per request` } });
     const { replies } = batch;
