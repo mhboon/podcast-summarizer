@@ -1,10 +1,6 @@
 node_modules/
 .env
 .env.*
-runs/
-cache/
-worker/.venv/
-__pycache__/
 cdk.out/
 *.mp3
 

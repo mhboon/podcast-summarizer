@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { audioKey, audioS3Key, generatedKey, generatedS3Key, normalizeSourceUrl, resolutionKey, transcriptKey, transcriptS3Key, vocabularyHash } from '../lambda/shared/cache-keys';
+import { audioKey, audioS3Key, generatedKey, generatedS3Key, normalizeSourceUrl, resolutionKey, transcriptKey, transcriptS3Key } from '../lambda/shared/cache-keys';
 import { PREFIX } from '../lambda/shared/retention';
 
 const SHA = 'a'.repeat(64);
@@ -25,19 +25,13 @@ test('only http(s) URLs are keyed', () => {
   assert.throws(() => normalizeSourceUrl('not a url'));
 });
 
-test('vocabulary: order, case and spacing do not change the hash; different terms do', () => {
-  assert.equal(vocabularyHash(['Merks', 'Buijs']), vocabularyHash([' buijs', 'MERKS', 'merks']));
-  assert.notEqual(vocabularyHash(['Merks']), vocabularyHash(['Merks', 'Buijs']));
-  assert.equal(vocabularyHash(undefined), 'none');
-  assert.equal(vocabularyHash(['', '  ']), 'none');
-  assert.match(vocabularyHash(['x']), /^[0-9a-f]{8}$/);
-});
-
-test('a transcript is shared by audio, engine, language and vocabulary, and by nothing else', () => {
-  const base = { audioSha256: SHA, engine: 'amazon-transcribe', language: 'nl', vocabulary: ['Merks'] };
+test('a transcript is shared by audio, engine and language, and by nothing else', () => {
+  const base = { audioSha256: SHA, engine: 'amazon-transcribe', language: 'nl' };
   const k = transcriptKey(base);
-  assert.equal(transcriptKey({ ...base, language: 'NL', vocabulary: ['merks'] }), k);
-  for (const change of [{ audioSha256: SHA2 }, { engine: 'faster-whisper' }, { language: 'en' }, { vocabulary: ['Buijs'] }, { vocabulary: undefined }]) {
+  assert.equal(transcriptKey({ ...base, language: 'NL' }), k);
+  // The exact text matters: transcripts already stored are found by it.
+  assert.equal(k, `tr#${SHA}#amazon-transcribe#nl#none`);
+  for (const change of [{ audioSha256: SHA2 }, { engine: 'faster-whisper' }, { language: 'en' }]) {
     assert.notEqual(transcriptKey({ ...base, ...change }), k, JSON.stringify(change));
   }
   assert.equal(transcriptKey({ audioSha256: SHA, engine: 'amazon-transcribe' }), transcriptKey({ audioSha256: SHA, engine: 'amazon-transcribe', language: 'auto' }));
@@ -50,9 +44,9 @@ test('keys refuse anything that is not a sha256, an engine name or a language', 
 });
 
 test('S3 keys sit under their prefix and cannot escape it', () => {
-  const s3 = transcriptS3Key({ audioSha256: SHA, engine: 'amazon-transcribe', language: 'nl', vocabulary: ['Merks'] });
+  const s3 = transcriptS3Key({ audioSha256: SHA, engine: 'amazon-transcribe', language: 'nl' });
   assert.ok(s3.startsWith(PREFIX.transcript));
-  assert.match(s3, /^transcripts\/a{16}\/amazon-transcribe-nl-[0-9a-f]{8}\.json$/);
+  assert.equal(s3, `transcripts/${'a'.repeat(16)}/amazon-transcribe-nl-none.json`);
   assert.equal(audioS3Key(SHA, 'mp3'), `audio/${SHA}.mp3`);
   for (const bad of ['', 'mp3/../x', 'MP3', 'toolong']) assert.throws(() => audioS3Key(SHA, bad), /extension/, bad);
   assert.ok(!s3.includes('..'));

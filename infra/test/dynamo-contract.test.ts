@@ -4,7 +4,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { awsAudioIO } from '../lambda/audio/handler';
 import { awsDeps } from '../lambda/mcp/aws-deps';
 import { awsIo } from '../lambda/pipeline/aws-io';
-import { dynamoLeaseStore, renewLease } from '../lambda/shared/dynamo-lease';
+import { dynamoLeaseStore } from '../lambda/shared/dynamo-lease';
 import type { AudioArtifact } from '../lambda/shared/model';
 
 /**
@@ -111,7 +111,6 @@ test('every DynamoDB call the app makes has expressions and attribute maps that 
   await io.leases.get('transcript#k');
   await io.completeWork('transcript#k', 'job-1', { kind: 'transcript', s3Key: 'transcripts/x.json', durationSec: 3 });
   await io.failWork('transcript#k', 'job-1');
-  await renewLease({ send: async (c: { input: Input }) => void sent.push({ command: 'UpdateCommand', input: c.input }) } as never, 'artifacts', 'k', 'job-1', 3000);
 
   const deps = awsDeps();
   await deps.getJob('j');
@@ -132,7 +131,7 @@ test('every DynamoDB call the app makes has expressions and attribute maps that 
   await audio.markReady(AUDIO.artifactKey, { s3Key: 'generated/x.mp3', durationSec: 3, bytes: 5, cost: { estimate: true, currency: 'USD', priceTable: 'x', cacheHit: false, lines: [], totalUsd: 0, savedUsd: 0 } });
   await audio.markFailed(AUDIO.artifactKey, 'nope');
 
-  assert.ok(sent.length >= 24, `captured ${sent.length} calls`);
+  assert.ok(sent.length >= 23, `captured ${sent.length} calls`);
   const found = sent.flatMap((s) => problems(s.command, s.input));
   assert.deepEqual(found, []);
 });
